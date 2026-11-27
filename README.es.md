@@ -1,0 +1,66 @@
+# Super Mario Land Native Recomp
+
+[English](README.md) · Español
+
+Proyecto no oficial de recompilación estática híbrida y frontend ligero para Windows, compatible con Super Mario Land monocromático y Super Mario Land DX 2.0. Orientado a equipos de pocos recursos. **No incluye ROMs, parches IPS, código generado del juego ni ejecutables jugables.** Aportá tus propios archivos obtenidos legalmente.
+
+## Características
+
+- Win32 x86, objetivo de instrucciones i486, gráficos GDI y audio WaveOut.
+- Recompilación AOT híbrida con intérprete de respaldo; sin JIT.
+- Resolución interna de 160 × 144, escalado adaptable sin filtros, modos 10:9 y estirado, pantalla completa sin cambiar la resolución del escritorio.
+- DX auténtico con gráficos Game Boy Color, no un filtro de color.
+- Modo ligero y guardado automático de SRAM en DX.
+- Sin SDL, ImGui ni DirectX en el ejecutable final.
+
+## Compilar en Windows 10/11 x64
+
+1. Descargá o cloná el repositorio en una carpeta con permisos de escritura.
+2. Abrí **`Abrir compilador.cmd`**. La interfaz gráfica usa Windows PowerShell 5.1 y Windows Forms.
+3. Elegí Mono, DX o ambos y pulsá **Compilar**. Importá tus ROMs y el IPS cuando se soliciten. Consultá [nombres y hashes requeridos](roms/README.md).
+4. La primera vez se descargan Python y LLVM-MinGW portables en `.herramientas/` (aproximadamente 156 MiB; reservá 2 GB libres). Las siguientes compilaciones pueden reutilizarlos sin conexión. No se requiere administrador.
+5. El generador C++ crea el código del juego y las tablas AOT localmente. Los EXE quedan en `salida/`. Elegí un proceso simultáneo si tenés poca RAM.
+
+El lanzador opcional `Compilador.exe` se puede construir con `compilador/build_launcher.py`, configurando CLANG y LLD_LINK. No se distribuye ni es necesario. Windows 95 es un objetivo de compatibilidad **aún no verificado**, no un sistema certificado.
+
+### Línea de comandos
+
+Con Python 3, compilador C++20 de host y Clang/LLD, colocá primero los archivos requeridos en `roms/`:
+
+```sh
+python compilar.py --game mono --jobs 2
+python compilar.py --game dx --jobs 2
+python compilar.py --game both --jobs 1
+```
+
+CLANG, LLD_LINK y CXX permiten indicar las herramientas; en Windows el compilador C++ debe apuntar a x86-64 MinGW. Usá `--out-dir` para cambiar la salida. `python preparar_roms.py --game mono` (o dx) genera únicamente las fuentes locales. Borrá `build/local/` para forzar la regeneración.
+
+## Controles
+
+| Tecla | Acción |
+|---|---|
+| Flechas | Movimiento |
+| X | A / saltar |
+| Z | B / correr o disparar |
+| Enter | Start |
+| Shift | Select |
+| P / Esc | Pausa |
+| F2 | Modo ligero |
+| F3 | Original 10:9 / estirar |
+| F11 | Pantalla completa / ventana |
+
+En DX, Shift selecciona OPTIONS, Enter abre el menú, Shift recorre las opciones, Z cambia el valor y Enter cierra. La SRAM se guarda en `smldx.sav`.
+
+## Código y pruebas
+
+- `recomp/`: motor y recompilador C++ con avisos originales.
+- `win95/`: frontend Win32 y compilación.
+- `aot/generate.py`: traduce offsets inmutables dentro de cada banco; las excepciones usan el intérprete. Los perfiles privados de RAM no se distribuyen, por lo que esta edición no es idéntica byte a byte a compilaciones privadas.
+- `compilador/`: interfaz y herramientas portables.
+- `stability/`: pruebas. [CI sin ROMs](../../actions/workflows/ci.yml) verifica componentes aislados; no certifica partidas completas ni Windows 95. Las regresiones con ROMs pueden ejecutarse localmente mediante `python stability/probar-hibrido.py` en Linux, después de preparar ambos juegos.
+
+No fuerces la inclusión de ROMs, parches, código generado o juegos compilados en Git.
+
+## Licencia y créditos
+
+MIT para el motor autorizado y las modificaciones. Conservá los avisos originales. Consultá [LICENSE](LICENSE), [CREDITS.md](CREDITS.md) y [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). La licencia no cubre el juego de Nintendo, sus recursos, el parche de Toruzz ni los datos generados localmente. Proyecto no afiliado ni respaldado por Nintendo o Toruzz.
