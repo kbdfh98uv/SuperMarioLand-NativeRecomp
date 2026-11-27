@@ -1,0 +1,18 @@
+{
+  "python": {
+    "version": "3.12.10",
+    "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+    "algorithm": "MD5",
+    "hash": "FE8EF205F2E9C3BA44D0CF9954E1ABD3",
+    "folder": "python-3.12.10",
+    "source": "https://www.python.org/downloads/release/python-31210/"
+  },
+  "llvm": {
+    "version": "20.1.6-20250528",
+    "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20250528/llvm-mingw-20250528-ucrt-x86_64.zip",
+    "algorithm": "SHA256",
+    "hash": "CD7813524DA5E5CC747D47FBB483A45D39CDF7E0D8E44A60D17D6DD819290359",
+    "folder": "llvm-mingw-20250528-ucrt-x86_64",
+    "source": "https://github.com/microsoft/winget-pkgs/blob/master/manifests/m/MartinStorsjo/LLVM-MinGW/UCRT/20.1.6-20250528/MartinStorsjo.LLVM-MinGW.UCRT.installer.yaml"
+  }
+}

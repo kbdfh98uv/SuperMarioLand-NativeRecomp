@@ -1,0 +1,167 @@
+#include "windows.h"
+#include "api.h"
+#include "game.h"
+#include "pcm.h"
+#include "window_title.h"
+#include <string.h>
+#include <stdlib.h>
+#include "presentation.h"
+#define STYLE 0x00cf0000u /* overlapped window, resizable, minimize/maximize */
+#define FULL_STYLE 0x80000000u /* borderless popup */
+#define START_SCALE 2
+#define ID_PAUSE 100
+#define ID_RESET 101
+#define ID_MUTE 102
+#define ID_LIGHT 103
+#define ID_HELP 105
+#define ID_FULLSCREEN 106
+#define ID_ASPECT 107
+#define ID_STRETCH 108
+static H window,menu,bar; static bool paused,muted,light,mini,reset=true; static uint8_t buttons;
+static bool fullscreen,stretch,transitioning;
+static PLACEMENT old_placement;
+static int client_width=GAME_WIDTH*START_SCALE,client_height=GAME_HEIGHT*START_SCALE;
+static const char title[]=SML_WINDOW_TITLE;
+#ifdef SML_MONO
+static BMP bitmap={40,GAME_WIDTH,-GAME_HEIGHT,1,8,0,0,0,0,4,4,{0}};
+#define FRAME_PIXELS game_shades
+#else
+static BMP bitmap={40,GAME_WIDTH,-GAME_HEIGHT,1,32,0,0,0,0,0,0,{0}};
+#define FRAME_PIXELS game_rgb
+#endif
+#pragma pack(push,1)
+typedef struct {uint16_t tag,channels;D rate,bytes;uint16_t align,bits,extra;} WAVEFORMAT;
+#pragma pack(pop)
+typedef struct {char *data;D length,recorded,user,flags,loops;H next;D reserved;} WAVEHDR;
+static H audio; static WAVEHDR hdr[6];static int16_t buffers[6][PCM_CAPACITY*2],samples[AUDIO_FRAMES_MAX*2];static int64_t remainder; static bool priming; static unsigned lead;
+static void audio_start(void){WAVEFORMAT f={1,2,AUDIO_SAMPLE_RATE,AUDIO_SAMPLE_RATE*4,4,16,0};if(waveOutOpen(&audio,(U)-1,&f,0,0,0)){audio=0;return;}for(U i=0;i<6;i++){hdr[i].data=(char*)buffers[i];hdr[i].length=sizeof buffers[i];if(!waveOutPrepareHeader(audio,&hdr[i],sizeof hdr[i]))lead++;}if(lead>3)lead=3;}
+static void audio_reset(void){if(audio)waveOutReset(audio);remainder=0;priming=false;}
+static void audio_stop(void){if(!audio)return;waveOutReset(audio);for(U i=0;i<6;i++)if(hdr[i].flags&2)waveOutUnprepareHeader(audio,&hdr[i],sizeof hdr[i]);waveOutClose(audio);}
+static void audio_frame(const FrameClock*c){if(!audio||muted||!lead)return;unsigned queued=0;WAVEHDR *h=0;for(U i=0;i<6;i++){if(hdr[i].flags&16)queued++;else if(!h&&(hdr[i].flags&2))h=&hdr[i];}if(!h)return;if(!queued&&!priming&&lead>1)priming=waveOutPause(audio)==0;unsigned n=pcm_prepare((int16_t*)h->data,samples,c,&remainder,(!priming&&queued==1)?1:queued>=4?-1:0);if(n){h->length=n*4;if(!waveOutWrite(audio,h,sizeof *h)&&priming&&queued+1>=lead){if(!waveOutRestart(audio))priming=false;else audio_reset();}}}
+static void present(void){InvalidateRect(window,0,0);UpdateWindow(window);}
+static void check(U id,bool on){CheckMenuItem(menu,id,on?8:0);}
+/* Dynamically resolved: no new mandatory DLL imports on Windows 95. */
+static void native_dpi(void){
+ H u=GetModuleHandleA("user32.dll");
+ if(!u)return;
+ typedef int (WINAPI *DpiContext)(H); typedef int (WINAPI *DpiAware)(void);
+ DpiContext context=(DpiContext)GetProcAddress(u,"SetProcessDpiAwarenessContext");
+ if(context && context((H)(intptr_t)-4))return;
+ DpiAware aware=(DpiAware)GetProcAddress(u,"SetProcessDPIAware"); if(aware)aware();
+}
+static RECT outer_rect(U dpi,int width,int height){
+ RECT r={0,0,width,height};
+ typedef int (WINAPI *AdjustDpi)(RECT*,D,int,D,U);
+ H u=GetModuleHandleA("user32.dll"); AdjustDpi fn=u?(AdjustDpi)GetProcAddress(u,"AdjustWindowRectExForDpi"):0;
+ if(dpi && fn && fn(&r,STYLE,1,0,dpi))return r;
+ r=(RECT){0,0,width,height};AdjustWindowRect(&r,STYLE,1);return r;
+}
+/* Borderless fullscreen on current monitor; Win95 falls back to primary. */
+static void place_fullscreen(H h){
+ typedef H (WINAPI *MonitorFrom)(H,D);
+ typedef struct {D size;RECT monitor,work;D flags;} MonitorInfo;
+ typedef int (WINAPI *MonitorGet)(H,MonitorInfo*);
+ H u=GetModuleHandleA("user32.dll");
+ MonitorFrom from=u?(MonitorFrom)GetProcAddress(u,"MonitorFromWindow"):0;
+ MonitorGet get=u?(MonitorGet)GetProcAddress(u,"GetMonitorInfoA"):0;
+ MonitorInfo info={0};info.size=sizeof info;
+ RECT r={0,0,GetSystemMetrics(0),GetSystemMetrics(1)};
+ if(from&&get&&get(from(h,2),&info))r=info.monitor;
+ SetWindowPos(h,0,r.left,r.top,r.right-r.left,r.bottom-r.top,0x230);
+}
+static void toggle_fullscreen(void){
+ if(transitioning)return;
+ transitioning=true;audio_reset();buttons=0;reset=true;
+ if(!fullscreen){
+  old_placement.length=sizeof old_placement;
+  if(GetWindowPlacement(window,&old_placement)){
+   fullscreen=true;
+   SetMenu(window,0);SetWindowLongA(window,-16,(L)(FULL_STYLE|0x10000000u));
+   place_fullscreen(window);
+  }
+ }else{
+  fullscreen=false;SetWindowLongA(window,-16,(L)(STYLE|0x10000000u));SetMenu(window,bar);
+  SetWindowPos(window,0,0,0,0,0,0x237); /* refresh non-client style, keep size and position */
+  SetWindowPlacement(window,&old_placement);
+ }
+ check(ID_FULLSCREEN,fullscreen);transitioning=false;present();
+}
+static void black_rect(H dc,int l,int t,int r,int b){
+ if(r>l&&b>t){RECT rect={l,t,r,b};FillRect(dc,&rect,GetStockObject(4));}
+}
+static void paint_game(H h,H dc){
+ RECT c;if(!GetClientRect(h,&c))return;
+ int w=c.right,hg=c.bottom;Viewport v=viewport_for(w,hg,stretch);
+ if(!v.w||!v.h)return;
+ /* Fill only the surrounding margins; never clear the picture before drawing. */
+ black_rect(dc,0,0,w,v.y);black_rect(dc,0,v.y+v.h,w,hg);
+ black_rect(dc,0,v.y,v.x,v.y+v.h);black_rect(dc,v.x+v.w,v.y,w,v.y+v.h);
+ if(!FRAME_PIXELS){black_rect(dc,0,0,w,hg);return;}
+ if(v.w==GAME_WIDTH&&v.h==GAME_HEIGHT)
+  SetDIBitsToDevice(dc,v.x,v.y,GAME_WIDTH,GAME_HEIGHT,0,0,0,GAME_HEIGHT,FRAME_PIXELS,&bitmap,0);
+ else {
+  SetStretchBltMode(dc,3); /* COLORONCOLOR: nearest-neighbor, never HALFTONE */
+  StretchDIBits(dc,v.x,v.y,v.w,v.h,0,0,GAME_WIDTH,GAME_HEIGHT,FRAME_PIXELS,&bitmap,0,0x00cc0020u);
+ }
+}
+static void set_stretch(bool on){stretch=on;check(ID_ASPECT,!stretch);check(ID_STRETCH,stretch);present();}
+static void command(U id){switch(id){case ID_PAUSE:paused=!paused;check(id,paused);audio_reset();break;case ID_RESET:game_start();paused=false;check(ID_PAUSE,false);audio_reset();present();break;case ID_MUTE:muted=!muted;check(id,muted);audio_reset();break;case ID_LIGHT:light=!light;game_set_light_mode(light);check(id,light);break;case ID_FULLSCREEN:toggle_fullscreen();break;case ID_ASPECT:set_stretch(false);break;case ID_STRETCH:set_stretch(true);break;case ID_HELP:audio_reset();MessageBoxA(window,"Flechas: moverse\nX: A (saltar)\nZ: B (correr/disparar)\nEnter: Start\nMayus: Select\nP o Esc: pausa\nF2: modo ligero\nF3: original 10:9 / estirar\nF11: pantalla completa","Controles",0);break;}reset=true;}
+static U key(U k){switch(k){case 0x25:return PAD_LEFT;case 0x26:return PAD_UP;case 0x27:return PAD_RIGHT;case 0x28:return PAD_DOWN;case 'X':return PAD_A;case 'Z':return PAD_B;case 13:return PAD_START;case 16:return PAD_SELECT;default:return 0;}}
+static L WINAPI proc(H h,U msg,U wp,L lp){switch(msg){case 15:{PAINT p;H dc=BeginPaint(h,&p);paint_game(h,dc);EndPaint(h,&p);return 0;}
+case 0x14:return 1; /* paint_game covers the entire client area */
+case 0x02e0:{if(!fullscreen&&!transitioning){RECT *suggested=(RECT*)lp;RECT r=outer_rect(wp&0xffff,client_width,client_height);SetWindowPos(h,0,suggested->left,suggested->top,r.right-r.left,r.bottom-r.top,0x14);}return 0;}
+case 5:mini=wp==1;reset=true;if(mini){buttons=0;audio_reset();}else if(!fullscreen&&!transitioning){RECT c;if(GetClientRect(h,&c)){client_width=c.right;client_height=c.bottom;}}InvalidateRect(h,0,0);return 0;
+case 0x100:buttons|=key(wp);if(!(lp&(1L<<30))){if(wp=='P'||wp==27)command(ID_PAUSE);else if(wp==0x70)command(ID_HELP);else if(wp==0x71)command(ID_LIGHT);else if(wp==0x72)command(stretch?ID_ASPECT:ID_STRETCH);else if(wp==0x7a)command(ID_FULLSCREEN);}return 0;
+case 0x101:buttons&=~key(wp);return 0;
+case 8:buttons=0;return 0;
+case 0x7e:reset=true;if(fullscreen&&!transitioning)place_fullscreen(h);InvalidateRect(h,0,0);return 0;
+case 0x111:command(wp&0xffff);return 0;
+case 0x211:case 0x231:audio_reset();buttons=0;break;
+case 0x212:case 0x232:reset=true;break;
+case 2:if(fullscreen&&bar){DestroyMenu(bar);bar=0;}PostQuitMessage(0);return 0;
+}return DefWindowProcA(h,msg,wp,lp);}
+static int64_t now(void){static D last;static uint64_t elapsed;D n=timeGetTime();elapsed+=(D)(n-last);last=n;return (int64_t)(elapsed*1000);}
+#ifdef DX_EXTERNAL_ROM
+static uint8_t dx_rom[262144];
+static bool load_dx(void) {
+    H f=CreateFileA("smldx.gbc",0x80000000u,1,0,3,0x80,0);
+    if(f==(H)(intptr_t)-1)return false;
+    D n=0; bool ok=GetFileSize(f,0)==sizeof dx_rom && ReadFile(f,dx_rom,sizeof dx_rom,&n,0) && n==sizeof dx_rom;
+    CloseHandle(f); return ok && game_load_rom(dx_rom,n);
+}
+#endif
+#ifndef SML_MONO
+static uint8_t save_data[GAME_SAVE_SIZE], saved_data[GAME_SAVE_SIZE];
+static bool have_save;
+static bool read_save(const char *name){H f=CreateFileA(name,0x80000000u,1,0,3,0x80,0);if(f==(H)(intptr_t)-1)return false;D n=0;bool ok=GetFileSize(f,0)==sizeof save_data && ReadFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data;CloseHandle(f);return ok;}
+static void load_save(void){if(read_save("smldx.sav")||read_save("smldx.sav.bak")){game_import_save(save_data);memcpy(saved_data,save_data,sizeof save_data);have_save=true;}}
+static void store_save(void){
+ game_export_save(save_data);if(save_data[0x405]!=0x77)return; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return;
+ H f=CreateFileA("smldx.sav.tmp",0x40000000u,0,0,2,0x80,0);if(f==(H)(intptr_t)-1)return;
+ D n=0;bool ok=WriteFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data; if(!CloseHandle(f)||!ok){DeleteFileA("smldx.sav.tmp");return;}
+ /* Keep the previous valid file until the new one is completely written. */
+ if(GetFileAttributesA("smldx.sav")!=0xffffffffu){DeleteFileA("smldx.sav.bak");if(!MoveFileA("smldx.sav","smldx.sav.bak"))return;}
+ if(!MoveFileA("smldx.sav.tmp","smldx.sav")){MoveFileA("smldx.sav.bak","smldx.sav");return;}
+ memcpy(saved_data,save_data,sizeof save_data);have_save=true;
+}
+#else
+static void load_save(void){} static void store_save(void){}
+#endif
+static int run(void){
+ native_dpi();
+#ifdef DX_EXTERNAL_ROM
+if(!load_dx()){MessageBoxA(0,"Coloca la ROM Super Mario Land DX 2.0 (smldx.gbc) en la carpeta de trabajo.",title,16);return 1;}
+#endif
+load_save();
+if(!game_start()){MessageBoxA(0,"No se pudo iniciar el juego.",title,16);return 1;}
+#ifdef SML_MONO
+ for(U i=0;i<4;i++)bitmap.colors[i]=dmg_palette[i]&0xffffff;
+#endif
+ H instance=GetModuleHandleA(0);WC wc={0};wc.proc=proc;wc.instance=instance;wc.cursor=LoadCursorA(0,(const char*)32512);wc.name="MarioLand95";if(!RegisterClassA(&wc))return 2;
+ bar=CreateMenu();menu=CreatePopupMenu();AppendMenuA(menu,0,ID_PAUSE,"&Pausa\tP / Esc");AppendMenuA(menu,0,ID_RESET,"&Reiniciar");AppendMenuA(menu,0,ID_MUTE,"&Silenciar");AppendMenuA(menu,0,ID_LIGHT,"Modo &ligero\tF2");AppendMenuA(bar,0x10,(U)menu,"&Juego");AppendMenuA(menu,0,ID_FULLSCREEN,"Pantalla &completa\tF11");AppendMenuA(menu,8,ID_ASPECT,"Proporcion &original 10:9\tF3");AppendMenuA(menu,0,ID_STRETCH,"&Estirar a todo el espacio\tF3");AppendMenuA(menu,0,ID_HELP,"&Controles");RECT r=outer_rect(0,GAME_WIDTH*START_SCALE,GAME_HEIGHT*START_SCALE);window=CreateWindowExA(0,wc.name,title,STYLE,(int)0x80000000,(int)0x80000000,r.right-r.left,r.bottom-r.top,0,bar,instance,0);if(!window)return 3;
+ /* Correct non-client sizing even if a theme/DPI changed the menu metrics. */
+ RECT client,wr; if(GetClientRect(window,&client)&&GetWindowRect(window,&wr))SetWindowPos(window,0,0,0,wr.right-wr.left+GAME_WIDTH*START_SCALE-client.right,wr.bottom-wr.top+GAME_HEIGHT*START_SCALE-client.bottom,0x16);
+ present();ShowWindow(window,1);audio_start();bool fine=timeBeginPeriod(1)==0;FrameClock clock={.frequency=1000000};D last_save=timeGetTime();
+ for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,0xbf);continue;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);reset=false;}if(t>=clock.deadline){if(game_frame(buttons,samples))present();audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,0xbf);}}
+ done:if(fine)timeEndPeriod(1);audio_stop();store_save();game_stop();return 0;}
+void entry(void){exit(run());}

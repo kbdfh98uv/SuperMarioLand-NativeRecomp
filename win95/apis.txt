@@ -1,0 +1,61 @@
+kernel32|void|ExitProcess|U
+kernel32|H|GetModuleHandleA|const char*
+kernel32|H|GetProcessHeap|void
+kernel32|void*|HeapAlloc|H,D,size_t
+kernel32|int|HeapFree|H,D,void*
+kernel32|void|GetSystemTimeAsFileTime|void*
+user32|H|CreateWindowExA|D,const char*,const char*,D,int,int,int,int,H,H,H,void*
+user32|uint16_t|RegisterClassA|const WC*
+user32|H|LoadCursorA|H,const char*
+user32|int|ShowWindow|H,int
+user32|int|AdjustWindowRect|RECT*,D,int
+user32|L|DefWindowProcA|H,U,U,L
+user32|int|PeekMessageA|MSG*,H,U,U,U
+user32|int|TranslateMessage|const MSG*
+user32|L|DispatchMessageA|const MSG*
+user32|void|PostQuitMessage|int
+user32|D|MsgWaitForMultipleObjects|D,const H*,int,D,D
+user32|H|BeginPaint|H,PAINT*
+user32|int|EndPaint|H,const PAINT*
+user32|int|GetClientRect|H,RECT*
+user32|int|InvalidateRect|H,const RECT*,int
+user32|int|UpdateWindow|H
+user32|int|FillRect|H,const RECT*,H
+user32|int|MessageBoxA|H,const char*,const char*,U
+user32|H|CreateMenu|void
+user32|H|CreatePopupMenu|void
+user32|int|AppendMenuA|H,U,U,const char*
+user32|D|CheckMenuItem|H,U,U
+user32|int|GetSystemMetrics|int
+user32|int|GetWindowPlacement|H,PLACEMENT*
+user32|int|SetWindowPlacement|H,const PLACEMENT*
+user32|L|GetWindowLongA|H,int
+user32|L|SetWindowLongA|H,int,L
+user32|int|SetWindowPos|H,H,int,int,int,int,U
+user32|int|SetMenu|H,H
+user32|int|DestroyMenu|H
+gdi32|H|GetStockObject|int
+gdi32|int|SetStretchBltMode|H,int
+gdi32|int|StretchDIBits|H,int,int,int,int,int,int,int,int,const void*,const BMP*,U,D
+winmm|D|timeGetTime|void
+winmm|U|timeBeginPeriod|U
+winmm|U|timeEndPeriod|U
+winmm|U|waveOutOpen|H*,U,const void*,U,U,D
+winmm|U|waveOutPrepareHeader|H,void*,U
+winmm|U|waveOutUnprepareHeader|H,void*,U
+winmm|U|waveOutWrite|H,void*,U
+winmm|U|waveOutReset|H
+winmm|U|waveOutClose|H
+winmm|U|waveOutPause|H
+winmm|U|waveOutRestart|H
+kernel32|H|CreateFileA|const char*,D,D,void*,D,D,H
+kernel32|D|GetFileSize|H,D*
+kernel32|int|ReadFile|H,void*,D,D*,void*
+kernel32|int|CloseHandle|H
+kernel32|int|WriteFile|H,const void*,D,D*,void*
+gdi32|int|SetDIBitsToDevice|H,int,int,D,D,int,int,U,U,const void*,const BMP*,U
+kernel32|void*|GetProcAddress|H,const char*
+user32|int|GetWindowRect|H,RECT*
+kernel32|int|DeleteFileA|const char*
+kernel32|int|MoveFileA|const char*,const char*
+kernel32|D|GetFileAttributesA|const char*

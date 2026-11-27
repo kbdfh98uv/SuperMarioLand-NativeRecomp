@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Prepare private game data and compile the selected Win32 edition(s)."""
+import argparse, subprocess, sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parent
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--game',choices=['mono','dx','both'],default='both')
+    p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
+    p.add_argument('--out-dir',type=Path,default=ROOT/'salida')
+    a=p.parse_args()
+    try:
+        subprocess.run([sys.executable,str(ROOT/'preparar_roms.py'),'--game',a.game],check=True)
+        subprocess.run([sys.executable,str(ROOT/'win95/build.py'),'--game',a.game,'--jobs',str(a.jobs),'--out-dir',str(a.out_dir.resolve())],check=True)
+    except subprocess.CalledProcessError as e: sys.exit(e.returncode)
