@@ -1,0 +1,70 @@
+name: ROM-free CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: Runtime and compiler (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Python syntax and build the host recompiler
+        run: |
+          python3 -m compileall -q compilar.py preparar_roms.py aot compilador win95 stability
+          CXX=g++ python3 -c "from preparar_roms import host_tool; print(host_tool())"
+      - name: Synthetic CGB hardware tests (no game ROM)
+        run: CC=gcc sh stability/probar-cgb.sh
+      - name: Presentation and timing
+        run: |
+          gcc -std=c11 -O2 -Irecomp -Iwin95 stability/test-presentation.c -o /tmp/sml-presentation
+          /tmp/sml-presentation
+          gcc -std=c11 -O2 stability/pacing-test.c -o /tmp/sml-pacing
+          /tmp/sml-pacing
+      - name: Synthetic IPS parser and AOT opcode coverage
+        run: |
+          python3 - <<'PY'
+          import runpy
+          from preparar_roms import apply_ips
+          assert apply_ips(b'abc', b'PATCH\x00\x00\x01\x00\x01ZEOF') == b'aZc'
+          assert apply_ips(b'abc', b'PATCH\x00\x00\x03\x00\x00\x00\x03!EOF') == b'abc!!!'
+          for bad in (b'bad', b'PATCH', b'PATCHEOFextra'):
+              try:
+                  apply_ips(b'abc', bad)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError('Malformed IPS accepted')
+          ops, helpers = runpy.run_path('aot/generate.py')['load_ops']()
+          assert set(ops) == set(range(256)) and helpers
+          PY
+      - name: Check that no private game inputs are tracked
+        run: |
+          python3 - <<'PY'
+          import subprocess, re
+          paths = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          forbidden = [p for p in paths if re.search(r'\.(gbc?|ips|bps|exe|dll|trace|sav\w*)$|/generated(?:_dx)?/|^aot/(mono|dx)\.c$|^build/local/|^\.herramientas/', p, re.I)]
+          assert not forbidden, forbidden
+          PY
+  windows-scripts:
+    name: Portable builder scripts (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse Windows PowerShell scripts
+        shell: powershell
+        run: |
+          Get-ChildItem compilador -Filter *.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
