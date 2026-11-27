@@ -13,6 +13,21 @@ Proyecto no oficial de recompilación estática híbrida y frontend ligero para 
 - Modo ligero y guardado automático de SRAM en DX.
 - Sin SDL, ImGui ni DirectX en el ejecutable final.
 
+## Capturas de pantalla
+
+<table>
+<tr><th>Super Mario Land (monocromático)</th><th>Super Mario Land DX 2.0</th></tr>
+<tr><td><img src="assets/screenshots/screenshot-mono.png" width="320" alt="Juego monocromático"></td><td><img src="assets/screenshots/screenshot-dx.png" width="320" alt="Juego DX a color"></td></tr>
+</table>
+
+Fotogramas de pruebas anteriores del motor, recortados y redimensionados; la imagen monocromática se redujo a cuatro colores. Los gráficos del juego pertenecen a sus respectivos titulares.
+
+### Compilador portable
+
+![Reconstrucción ilustrativa del compilador portable](assets/screenshots/builder-preview.svg)
+
+*Ilustración basada en el código actual de Windows Forms, no una captura de la aplicación ejecutándose en Windows.*
+
 ## Compilar en Windows 10/11 x64
 
 1. Descargá o cloná el repositorio en una carpeta con permisos de escritura.

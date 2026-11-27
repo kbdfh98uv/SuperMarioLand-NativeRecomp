@@ -15,6 +15,21 @@ An unofficial, lightweight Windows frontend and hybrid static recompilation tool
 - Optional light mode (draws every other frame); DX cartridge SRAM autosave.
 - No SDL, ImGui or DirectX dependency in the final Windows game.
 
+## Screenshots
+
+<table>
+<tr><th>Super Mario Land (monochrome)</th><th>Super Mario Land DX 2.0</th></tr>
+<tr><td><img src="assets/screenshots/screenshot-mono.png" width="320" alt="Monochrome gameplay"></td><td><img src="assets/screenshots/screenshot-dx.png" width="320" alt="DX color gameplay"></td></tr>
+</table>
+
+Gameplay frames cropped and resized from earlier runtime tests; the monochrome image is reduced to four colors. Game artwork belongs to its respective rights holders.
+
+### Portable builder
+
+![Illustrative reconstruction of the portable builder](assets/screenshots/builder-preview.svg)
+
+*Illustration based on the current Windows Forms source, not a live Windows screenshot.*
+
 ## Build on Windows 10/11 x64
 
 1. Download or clone this repository and extract it into a writable folder.
