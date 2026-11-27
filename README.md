@@ -1,5 +1,9 @@
 # Super Mario Land Native Recomp
 
+English · [Español](README.es.md)
+
+[![ROM-free CI](https://github.com/kbdfh98uv/SuperMarioLand-NativeRecomp/actions/workflows/ci.yml/badge.svg)](https://github.com/kbdfh98uv/SuperMarioLand-NativeRecomp/actions/workflows/ci.yml)
+
 An unofficial, lightweight Windows frontend and hybrid static recompilation toolchain for Super Mario Land (DMG) and Super Mario Land DX 2.0 (CGB). The goal is low resource usage on older PCs. This repository contains the engine, recompilation tools and build scripts, **not** Nintendo's game, generated game code, ROMs, IPS patches or playable binaries. Bring your own legally obtained files and build locally.
 
 ## Features
