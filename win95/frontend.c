@@ -130,18 +130,31 @@ static bool load_dx(void) {
     CloseHandle(f); return ok && game_load_rom(dx_rom,n);
 }
 #endif
-#ifndef SML_MONO
+#if !defined(SML_MONO) || defined(SML2)
+#if defined(SML2) && !defined(SML_MONO)
+#define SAVE_NAME "sml2dx.sav"
+#elif defined(SML2)
+#define SAVE_NAME "sml2.sav"
+#else
+#define SAVE_NAME "smldx.sav"
+#endif
 static uint8_t save_data[GAME_SAVE_SIZE], saved_data[GAME_SAVE_SIZE];
 static bool have_save;
 static bool read_save(const char *name){H f=CreateFileA(name,0x80000000u,1,0,3,0x80,0);if(f==(H)(intptr_t)-1)return false;D n=0;bool ok=GetFileSize(f,0)==sizeof save_data && ReadFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data;CloseHandle(f);return ok;}
-static void load_save(void){if(read_save("smldx.sav")||read_save("smldx.sav.bak")){game_import_save(save_data);memcpy(saved_data,save_data,sizeof save_data);have_save=true;}}
+static void load_save(void){if(read_save(SAVE_NAME)||read_save(SAVE_NAME ".bak")){game_import_save(save_data);memcpy(saved_data,save_data,sizeof save_data);have_save=true;}}
 static void store_save(void){
- game_export_save(save_data);if(save_data[0x405]!=0x77)return; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return;
- H f=CreateFileA("smldx.sav.tmp",0x40000000u,0,0,2,0x80,0);if(f==(H)(intptr_t)-1)return;
- D n=0;bool ok=WriteFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data; if(!CloseHandle(f)||!ok){DeleteFileA("smldx.sav.tmp");return;}
+ game_export_save(save_data);
+#ifdef SML2
+ /* The working SRAM also holds transient game data. Persist changed bytes. */
+ if(!memcmp(save_data,saved_data,sizeof save_data))return;
+#else
+ if(save_data[0x405]!=0x77)return; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return;
+#endif
+ H f=CreateFileA(SAVE_NAME ".tmp",0x40000000u,0,0,2,0x80,0);if(f==(H)(intptr_t)-1)return;
+ D n=0;bool ok=WriteFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data; if(!CloseHandle(f)||!ok){DeleteFileA(SAVE_NAME ".tmp");return;}
  /* Keep the previous valid file until the new one is completely written. */
- if(GetFileAttributesA("smldx.sav")!=0xffffffffu){DeleteFileA("smldx.sav.bak");if(!MoveFileA("smldx.sav","smldx.sav.bak"))return;}
- if(!MoveFileA("smldx.sav.tmp","smldx.sav")){MoveFileA("smldx.sav.bak","smldx.sav");return;}
+ if(GetFileAttributesA(SAVE_NAME)!=0xffffffffu){DeleteFileA(SAVE_NAME ".bak");if(!MoveFileA(SAVE_NAME,SAVE_NAME ".bak"))return;}
+ if(!MoveFileA(SAVE_NAME ".tmp",SAVE_NAME)){MoveFileA(SAVE_NAME ".bak",SAVE_NAME);return;}
  memcpy(saved_data,save_data,sizeof save_data);have_save=true;
 }
 #else

@@ -209,12 +209,14 @@ void gb_interpret(GBContext* ctx, uint16_t addr) {
                      gb_read8(ctx, 0xFFCC), gb_read8(ctx, 0xFFCD), gb_read8(ctx, 0xFFCE), gb_read8(ctx, 0xFFCF));
              }
 #endif
+#ifndef SML2
              uint8_t op = gb_read8(ctx, ctx->pc);
              if (ctx->model == GB_MODEL_DMG && op == 0xE0 && gb_read8(ctx, ctx->pc + 1) == 0x46) {
                  gb_write8(ctx, 0xFF46, ctx->a);
                  gb_ret(ctx); /* Execute RET */
                  return;
              }
+#endif
         }
 
 #ifdef GB_AOT_PROFILE

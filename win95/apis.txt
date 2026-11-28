@@ -59,3 +59,11 @@ user32|int|GetWindowRect|H,RECT*
 kernel32|int|DeleteFileA|const char*
 kernel32|int|MoveFileA|const char*,const char*
 kernel32|D|GetFileAttributesA|const char*
+kernel32|D|GetModuleFileNameA|H,char*,D
+kernel32|int|CreateProcessA|const char*,char*,void*,void*,int,D,void*,const char*,void*,void*
+user32|int|GetMessageA|MSG*,H,U,U
+user32|int|DestroyWindow|H
+user32|int|EnableWindow|H,int
+user32|int|IsDialogMessageA|H,MSG*
+user32|L|SendMessageA|H,U,U,L
+user32|H|SetFocus|H

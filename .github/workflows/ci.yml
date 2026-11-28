@@ -18,8 +18,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check Python syntax and build the host recompiler
         run: |
-          python3 -m compileall -q compilar.py preparar_roms.py aot compilador win95 stability
+          python3 -m compileall -q compilar.py preparar_roms.py importar_roms.py aot compilador win95 stability
           CXX=g++ python3 -c "from preparar_roms import host_tool; print(host_tool())"
+      - name: Private input ZIP importer (synthetic files)
+        run: python3 stability/test-importar-roms.py
       - name: Synthetic CGB hardware tests (no game ROM)
         run: CC=gcc sh stability/probar-cgb.sh
       - name: Presentation and timing
@@ -42,15 +44,27 @@ jobs:
                   pass
               else:
                   raise AssertionError('Malformed IPS accepted')
+          expansion = b'PATCH\x04\x00\x00\x00\x01ZEOF'
+          try:
+              apply_ips(b'abc', expansion)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError('Land 1 patch limit lost')
+          assert apply_ips(b'abc', expansion, 1024*1024)[0x40000:] == b'Z'
           ops, helpers = runpy.run_path('aot/generate.py')['load_ops']()
           assert set(ops) == set(range(256)) and helpers
           PY
+      - name: Land 2 DMG and CGB mapper, SRAM and frame tests
+        run: CC=gcc sh stability/probar-sml2.sh
+      - name: Synthetic large ROM AOT address separation
+        run: python3 stability/test-aot-large-rom.py
       - name: Check that no private game inputs are tracked
         run: |
           python3 - <<'PY'
           import subprocess, re
           paths = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
-          forbidden = [p for p in paths if re.search(r'\.(gbc?|ips|bps|exe|dll|trace|sav\w*)$|/generated(?:_dx)?/|^aot/(mono|dx)\.c$|^build/local/|^\.herramientas/', p, re.I)]
+          forbidden = [p for p in paths if re.search(r'\.(gbc?|ips|bps|exe|dll|trace|sav\w*)$|/generated(?:_dx|_sml2(?:dx)?)?/|^aot/(mono|dx|sml2(?:dx)?)\.c$|^build/local/|^\.herramientas/', p, re.I)]
           assert not forbidden, forbidden
           PY
   windows-scripts:
@@ -68,3 +82,8 @@ jobs:
             if ($errors.Count) { throw ($errors | Out-String) }
           }
           Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
+      - name: Private input ZIP importer (synthetic files)
+        run: python stability/test-importar-roms.py
+      - name: Build and exercise the standalone Win32 selector
+        shell: powershell
+        run: ./stability/test-selector.ps1

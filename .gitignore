@@ -24,5 +24,9 @@ recomp/supermarioland-recomp-main/generated/
 recomp/supermarioland-recomp-main/generated_dx/
 aot/mono.c
 aot/dx.c
+aot/sml2.c
+recomp/supermarioland-recomp-main/generated_sml2/
 roms/*
 !roms/README.md
+aot/sml2dx.c
+recomp/supermarioland-recomp-main/generated_sml2dx/
