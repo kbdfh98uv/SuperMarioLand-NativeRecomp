@@ -10,7 +10,8 @@ Proyecto no oficial de recompilación estática híbrida y frontend ligero para 
 - Recompilación AOT híbrida con intérprete de respaldo; sin JIT.
 - Resolución interna de 160 × 144, escalado adaptable sin filtros, modos 10:9 y estirado, pantalla completa sin cambiar la resolución del escritorio.
 - DX auténtico con gráficos Game Boy Color, no un filtro de color.
-- Modo ligero y guardado automático de SRAM en DX.
+- Modo ligero y guardado automático de SRAM en las ediciones con batería; bloqueo contra escrituras simultáneas.
+- Preferencias por edición, contador FPS (F4), mando WinMM y asistente gráfico de importación ZIP por hash.
 - Sin SDL, ImGui ni DirectX en el ejecutable final.
 
 ## Capturas de pantalla

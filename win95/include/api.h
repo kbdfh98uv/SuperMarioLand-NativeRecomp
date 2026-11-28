@@ -71,3 +71,4 @@ IMP D WINAPI GetLastError(void);
 IMP int WINAPI FlushFileBuffers(H);
 IMP int WINAPI SetCurrentDirectoryA(const char*);
 IMP int WINAPI SetWindowTextA(H,const char*);
+IMP U WINAPI joyGetPosEx(U,void*);

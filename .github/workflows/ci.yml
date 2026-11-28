@@ -30,6 +30,10 @@ jobs:
           /tmp/sml-presentation
           gcc -std=c11 -O2 stability/pacing-test.c -o /tmp/sml-pacing
           /tmp/sml-pacing
+      - name: Preferences and controller mapping
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iwin95 -Irecomp stability/test-options.c -o /tmp/sml-options
+          /tmp/sml-options
       - name: Save transaction failure scenarios
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iwin95 stability/test-savefile.c -o /tmp/sml-savefile

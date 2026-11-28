@@ -71,3 +71,4 @@ kernel32|D|GetLastError|void
 kernel32|int|FlushFileBuffers|H
 kernel32|int|SetCurrentDirectoryA|const char*
 user32|int|SetWindowTextA|H,const char*
+winmm|U|joyGetPosEx|U,void*

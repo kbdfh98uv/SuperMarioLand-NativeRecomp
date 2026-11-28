@@ -15,7 +15,7 @@ $selector = Join-Path $out 'Coleccion.exe'
 $editions = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ediciones.json') -Raw | ConvertFrom-Json
 $choices = @('both') + @($editions.PSObject.Properties.Name) + @('all','selector')
 $form = New-Object Windows.Forms.Form
-$form.Text = 'Super Mario Land Recomp | Compilador portable'
+$form.Text = 'Super Mario Land Native Collection | Compilador portable'
 $form.StartPosition = 'CenterScreen'
 $form.ClientSize = New-Object Drawing.Size(740, 570)
 $form.MinimumSize = New-Object Drawing.Size(756,609)
@@ -51,7 +51,7 @@ $build = Button 'Compilar' 20 163 190 40
 $build.Font = New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)
 $setup = Button 'Preparar dependencias' 222 163 204 40
 $open = Button 'Abrir salida' 438 163 135 40
-$logBtn = Button 'Abrir ROMs' 585 163 135 40
+$logBtn = Button 'Importar ZIP' 585 163 135 40
 $depsLabel = Label '' 20 212 700 26
 $depsLabel.ForeColor = [Drawing.Color]::FromArgb(80,95,110)
 $progress = New-Object Windows.Forms.ProgressBar
@@ -76,7 +76,7 @@ function Refresh-Ready {
     $idle = $null -eq $script:process
     $cancel.Enabled = -not $idle
     $play.Enabled = $idle -and (Test-Path -LiteralPath $selector -PathType Leaf)
-    foreach ($control in @($build,$setup,$game,$jobs)) { $control.Enabled = $idle }
+    foreach ($control in @($build,$setup,$game,$jobs,$logBtn)) { $control.Enabled = $idle }
 }
 function Read-Shared($path) {
     if (-not $path -or -not (Test-Path -LiteralPath $path)) { return '' }
@@ -103,7 +103,7 @@ function Import-Required([string]$name,[string]$title,[string]$filter) {
         return $true
     } finally { $dialog.Dispose() }
 }
-function Start-Worker([string]$action) {
+function Start-Worker([string]$action,[string]$source = '') {
     if ($null -ne $script:process) { return }
     try {
         $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + $PID
@@ -130,6 +130,7 @@ function Start-Worker([string]$action) {
         $worker = Join-Path $PSScriptRoot 'worker.ps1'
         $ps = Join-Path $PSHOME 'powershell.exe'
         $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Action {1} -Game {2} -Jobs {3}' -f $worker,$action,$selected,$jobs.Value
+        if ($action -eq 'import') { $arguments += ' -Source "' + $source + '"' }
         $script:process = Start-Process -FilePath $ps -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $script:logPath -RedirectStandardError $script:errPath -PassThru
         $log.Clear(); $status.Text='Trabajando...'; $progress.Style='Marquee'; $progress.MarqueeAnimationSpeed=25
         Refresh-Ready
@@ -138,7 +139,12 @@ function Start-Worker([string]$action) {
 $build.Add_Click({Start-Worker 'build'})
 $setup.Add_Click({Start-Worker 'setup'})
 $open.Add_Click({Start-Process explorer.exe -ArgumentList ('"'+$out+'"')})
-$logBtn.Add_Click({Start-Process explorer.exe -ArgumentList ('"'+$roms+'"')})
+$logBtn.Add_Click({
+    $dialog = New-Object Windows.Forms.OpenFileDialog
+    $dialog.Title='Importar archivos privados por hash'; $dialog.Filter='ZIP y ROMs (*.zip;*.gb;*.gbc;*.ips)|*.zip;*.gb;*.gbc;*.ips'
+    try { if ($dialog.ShowDialog($form) -eq [Windows.Forms.DialogResult]::OK) { Start-Worker 'import' $dialog.FileName } }
+    finally { $dialog.Dispose() }
+})
 $play.Add_Click({try { Start-Process -FilePath $selector -WorkingDirectory $out } catch { [void][Windows.Forms.MessageBox]::Show($_.ToString()) }})
 $cancel.Add_Click({
     if ($null -ne $script:process -and -not $script:process.HasExited) {
@@ -159,7 +165,7 @@ $timer.Add_Tick({
         $script:process.WaitForExit(); Update-Log
         $code = $script:process.ExitCode; $script:process.Dispose(); $script:process = $null
         $progress.Style='Blocks'; $progress.Value=0
-        if ($code -eq 0) { $progress.Value=100; $status.Text = if ($script:operation -eq 'setup') {'Dependencias preparadas correctamente'} else {'Compilacion terminada correctamente'} }
+        if ($code -eq 0) { $progress.Value=100; $status.Text = if ($script:operation -eq 'setup') {'Dependencias preparadas correctamente'} elseif ($script:operation -eq 'import') {'Archivos compatibles importados'} else {'Compilacion terminada correctamente'} }
         elseif ($script:operation -eq 'cancelled') { $status.Text = 'Tarea cancelada. Puedes volver a intentar.' }
         else { $status.Text = "Error ($code). Consulta el registro y vuelve a intentar." }
         Refresh-Ready
@@ -167,6 +173,6 @@ $timer.Add_Tick({
 })
 $form.Add_FormClosing({param($sender,$e) if ($null -ne $script:process -and -not $script:process.HasExited) { $e.Cancel=$true; [void][Windows.Forms.MessageBox]::Show('Hay una tarea en curso. Espera a que termine antes de cerrar.','Compilador') }})
 Refresh-Ready
-$log.Text = "Selecciona un juego y pulsa Compilar.`r`nEl primer uso descarga las herramientas dentro de este proyecto.`r`nSe pediran las ROMs privadas y el IPS si faltan. Puedes reemplazarlos con Abrir ROMs. Los EXE se guardan en salida\; registros en registros\."
+$log.Text = "Selecciona un juego y pulsa Compilar.`r`nEl primer uso descarga las herramientas dentro de este proyecto.`r`nSe pediran las ROMs privadas y el IPS si faltan. Puedes importarlos por hash con Importar ZIP. Los EXE se guardan en salida\; registros en registros\."
 $timer.Start()
 try { [void]$form.ShowDialog() } finally { $timer.Stop(); $timer.Dispose(); $form.Dispose() }

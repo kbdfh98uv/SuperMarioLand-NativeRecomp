@@ -30,3 +30,4 @@ roms/*
 !roms/README.md
 aot/sml2dx.c
 recomp/supermarioland-recomp-main/generated_sml2dx/
+*.cfg
