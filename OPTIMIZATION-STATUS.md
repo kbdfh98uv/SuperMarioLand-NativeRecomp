@@ -11,7 +11,7 @@ Updated 2026-11-28. Resume here before starting a new optimization. Numerical re
 | Win32 CRT memory primitives | Integrated PR #6 | 160-byte copy 0.023191 -> 0.004348 s, fill 0.009676 -> 0.003148 s, compare 0.019518 -> 0.006359 s in isolated host microbenchmark |
 | Muted APU output | Integrated PR #6 | Identical APU state/resumed samples; 26.3% less APU-only CPU, whole-engine DX not consistently faster |
 | Small Land 2 dispatch | Integrated PR #7, optional | Final generated source real-input hash/SRAM checks and Linux/Win32 CI passed; large size reduction; default unchanged |
-| Win32 GDI damage and pause timer | PR #8, pending revised Windows CI | Routine viewport-only invalidation; 777,600 margin pixels removed at 1920x1080; pixel partition test; actual memory DC benchmark in CI |
+| Win32 GDI damage and pause timer | Integrated PR #8; selector-test race fixed | Routine viewport-only invalidation; 777,600 margin pixels removed at 1920x1080; pixel partition test; actual memory DC benchmark in CI |
 
 PR #6 CI: https://github.com/kbdfh98uv/SuperMarioLand-NativeRecomp/actions/runs/46188672304 (passed). Real-input 26 Land 1 regressions and 6,000 Land 2 frame hashes/SRAM passed. Muted/unmuted replay matched. Seven-run whole-engine CPU medians DMG old/audible/muted .252241/.251123/.245972 s; DX .417276/.411322/.424239 s. Do not extrapolate isolated APU acceleration to total CPU.
 
@@ -43,9 +43,39 @@ Clang 17 host benchmark, changing only generated rom.c: monochrome -Os 0.467 s (
 
 ## Resume order / completion gate
 
-1. Check PR #8 and its Windows/Linux run 46189407266. The actual GDI DIB benchmark step passed on run 46189407266; full Windows job was still executing. PR head 78560057735fc120b90d08c500f4a66046609a7e bounds resize/minimize requests via async Win32 calls and polls for state. Revised run 46190027531 is pending. Verify actual GDI benchmark log (pixel equality, time medians) and launch/resize/pause/minimize smoke tests. Only integrate after success; if a speed regression is substantial, split and re-evaluate viewport/timer changes independently.
+1. GDI is integrated; Windows selector-test teardown race fixed at 56d130a. Main runs 46190341650 and 46190456500 passed. PR #8 run 46190027531 failed ONLY in selector test file removal after a successful child launch, not GDI. DIB-backed GDI median CPU time at 1080p: .109375 -> .093750 s on PR, .125000 -> .109375 s on main; 800x600 .031250 -> .031250 s in both. Equal pixels. This is a memory DC benchmark with coarse CPU timer, not physical old hardware.
 2. Evaluate broader codegen flag liveness and additional compiler options only if profile evidence justifies it; the conservative adjacent-CP and -Os/-O2 experiments are complete. Keep only demonstrated improvements. For broader flag liveness, preserve all flags across ticks, labels, calls, memory side effects and interrupt boundaries; no full pass implemented yet.
 3. Add per-component profile evidence before attempting a more invasive deadline scheduler. The rejected per-tick fast path is not evidence against all scheduling strategies; any cached deadline implementation must invalidate on relevant writes, preserve timer edge/reload and speed-switch behavior, and compare full machine state. Prioritize proven hot spots over speculative changes.
 4. Evaluate whole-engine Win32 CRT/viewport/timer benefits on physical target hardware; complete Linux graphical/audio and Win32 input/audio tests, complete all four playthroughs and build final Windows/Linux artifacts locally from private inputs. Record frame latency/CPU/RSS, executable sizes and imports. Never track or upload private ROMs, patches, generated game code, or ROM-bearing binaries. i486-compatible compilation is not proof of working on an actual 486/Windows 95 system.
 
 The project is not a final release. The production defaults retain the known-good CPU/memory/PPU timing paths.
+
+
+## Phase 6 — profile-guided second PPU optimization (PR #9)
+
+Baseline source 83b75a6 (engine identical to 56d130a). GNU gprof instrumented 12 runs per edition (18,000 frames, new/resume alternating, hashing off). Flat self-sample fractions (approximate, sampling/instrumentation bias and possible attribution artifacts): DMG draw_dmg_span 27.06%, AOT 18.83%, tick 11.77%, render_scanline 9.41%; DX draw_cgb_span 48.66%, tick 12.16%, AOT 11.35%, render_scanline 5.95%. This prioritizes further PPU improvements over a speculative cached-deadline rewrite. Raw host profiling is not old-PC profiling.
+
+DMG hoists tile address setup and handles leading/trailing partial tiles separately; full tiles use explicit compiler builtins for four-byte copies even with freestanding -fno-builtin. CGB aligned spans expand four source bits into packed color-index bytes, with portable endian fallback; raw framebuffer, RGB, priority and flip semantics unchanged. Partial path unchanged. Independent DMG previous-tile-loop differential and previous CGB pixel reference match 40,000 randomized lines plus directed CGB cases.
+
+Actual local Land 2, GCC 14.2, Xeon Platinum 8573C, nine rotating runs of 3,000 frames, CPU time inside loop, no hash/printing; separate full hash/SRAM validation per build:
+
+| Variant | Before (s) | After (s) |
+|---|---:|---:|
+| DMG -O2 -fno-builtin, inline copy only | .379446 | .260557 |
+| DMG -O2 -fno-builtin, split spans + inline copy | .379446 | .253813 |
+| DMG -O2, inline copy only | .298971 | .279114 |
+| DMG -O2, split spans + inline copy | .298971 | .284074 |
+| CGB -O2 -fno-builtin, packed four | .415897 | .324880 |
+| CGB -O2, packed four | .411013 | .315741 |
+
+No-builtin runs use host libc, not the custom Windows CRT. Retain split DMG for freestanding target, small host difference; retain CGB (23.18% less CPU time with normal flags). Source blob IDs matched local test sources. Real-input Land 1 26 cases and Land 2 6,000 frames against interpreter passed. Four real native Linux builds with --no-audio and Xvfb (120 drawn frames each) passed. PR #9 Linux/Win32 CI 46190951659 passed and was merged. Actual graphical audio hardware not validated.
+
+Compiler whole-engine comparison on pre-PR #9 baseline (same GCC/host, 9 rotating repetitions):
+| Edition | O2 (s) / bytes | O3 (s) / bytes | Os (s) / bytes |
+|---|---|---|---|
+| Land 2 | .261694 / 1738480 | .266989 / 1750544 | .348948 / 1730416 |
+| Land 2 DX | .424537 / 3311344 | .410783 / 3323408 | .527005 / 3303280 |
+
+Hashes and SRAM match for all variants. Keep O2 default; O3 not consistently faster, Os loses too much speed for ~8 KiB savings. These are headless ELF sizes; not Win32 metrics. Use stability/benchmark-engine.py --profile for subsequent profiles and compiler experiments, or --runtime-variant for a runtime-only comparison. Reproduce second PPU comparisons with stability/benchmark-ppu-packed.py --baseline-ref 56d130a --runs 9 (add --no-builtin for the freestanding-like experiment).
+
+Bulk TIMA arithmetic candidate is preserved in stability/experiments/timer-bulk.py. It replaces repeated increments only after the first falling edge, preserving reload and interrupt semantics. 200,000 full-state differential ticks pass including 1..65535-cycle spans. Run without private inputs, or export experimental source with --export /tmp/timer-bulk.c and benchmark using stability/benchmark-engine.py --runtime-variant /tmp/timer-bulk.c. No production timer changes.
