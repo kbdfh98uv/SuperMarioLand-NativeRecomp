@@ -22,7 +22,8 @@ def launch_check(exe, cwd):
     u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
-    u.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    u.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    u.SendMessageTimeoutW.restype = wintypes.LPARAM
     u.IsIconic.argtypes = [wintypes.HWND]
     u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     k.CreateFileW.argtypes = [wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,
@@ -78,9 +79,13 @@ def launch_check(exe, cwd):
         wait_window(resized,'Window resize did not complete')
         assert u.PostMessageW(windows[0],0x111,100,0)
         time.sleep(.2)
-        assert u.ShowWindowAsync(windows[0],6)
+        # A synchronous request must also wake the indefinite paused wait.
+        reply = ctypes.c_size_t()
+        assert u.SendMessageTimeoutW(windows[0],0,0,0,2,3000,ctypes.byref(reply)), 'Paused window failed WM_NULL round trip'
+        assert u.PostMessageW(windows[0],0x112,0xf020,0)  # WM_SYSCOMMAND / SC_MINIMIZE
         wait_window(lambda: u.IsIconic(windows[0]),'Window did not minimize')
-        assert u.ShowWindowAsync(windows[0],9)
+        assert u.SendMessageTimeoutW(windows[0],0,0,0,2,3000,ctypes.byref(reply)), 'Minimized window failed WM_NULL round trip'
+        assert u.PostMessageW(windows[0],0x112,0xf120,0)  # SC_RESTORE
         wait_window(lambda: not u.IsIconic(windows[0]),'Window did not restore')
         assert u.PostMessageW(windows[0],0x111,100,0)
         time.sleep(.2)

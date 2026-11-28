@@ -11,6 +11,8 @@
 #define STYLE 0x00cf0000u /* overlapped window, resizable, minimize/maximize */
 #define FULL_STYLE 0x80000000u /* borderless popup */
 #define START_SCALE 2
+/* Include QS_SENDMESSAGE: synchronous window requests must wake a paused/minimized game. */
+#define WAIT_ALL_INPUT 0xffu
 #define ID_PAUSE 100
 #define ID_RESET 101
 #define ID_MUTE 102
@@ -267,6 +269,6 @@ game_set_light_mode(light);
  /* Correct non-client sizing even if a theme/DPI changed the menu metrics. */
  RECT client,wr; if(GetClientRect(window,&client)&&GetWindowRect(window,&wr))SetWindowPos(window,0,0,0,wr.right-wr.left+initial_w-client.right,wr.bottom-wr.top+initial_h-client.bottom,0x16);
  present();ShowWindow(window,1);audio_start();bool fine=timeBeginPeriod(1)==0, timer_active=true;FrameClock clock={.frequency=1000000};D last_save=timeGetTime();
- for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){if(timer_active){if(fine)timeEndPeriod(1);fine=false;timer_active=false;}reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,0xbf);continue;}if(!timer_active){fine=timeBeginPeriod(1)==0;timer_active=true;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);if(stats)stats_reset();reset=false;}if(t>=clock.deadline){bool drawn=game_frame(buttons|joystick(),(!muted&&audio&&lead)?samples:NULL);if(drawn)present_frame();stats_frame(drawn);audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,0xbf);}}
+ for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){if(timer_active){if(fine)timeEndPeriod(1);fine=false;timer_active=false;}reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,WAIT_ALL_INPUT);continue;}if(!timer_active){fine=timeBeginPeriod(1)==0;timer_active=true;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);if(stats)stats_reset();reset=false;}if(t>=clock.deadline){bool drawn=game_frame(buttons|joystick(),(!muted&&audio&&lead)?samples:NULL);if(drawn)present_frame();stats_frame(drawn);audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,WAIT_ALL_INPUT);}}
  done:if(fine)timeEndPeriod(1);audio_stop();bool saved=store_save();options_store();unlock_save();game_stop();if(!saved){MessageBoxA(0,"No se pudo guardar la partida. Revisa el espacio y los permisos de la carpeta. La copia anterior se conserva cuando es posible.",title,16);return 4;}return 0;}
 void entry(void){exit(run());}
