@@ -46,6 +46,8 @@ int main(int argc,char **argv){
  }
 #endif
  fprintf(stderr,"CPU %.3fs frames=%lu\n",(double)(clock()-start)/CLOCKS_PER_SEC,frames);
+ const char *dump=getenv("SML_SAVE_DUMP");
+ if(dump){game_export_save(save);FILE *f=fopen(dump,"wb");if(!f)return 7;bool ok=fwrite(save,1,sizeof save,f)==sizeof save;if(fclose(f)||!ok)return 7;}
 #ifdef GB_AOT_COUNT
  fprintf(stderr,"AOT native instructions=%llu fallback entries=%llu\n",gb_aot_hits,gb_aot_misses);
 #endif

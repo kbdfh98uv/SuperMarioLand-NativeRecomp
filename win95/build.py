@@ -10,7 +10,7 @@ p.add_argument('--game',choices=[*editions,'both','all','selector'],default='bot
 p.add_argument('--jobs',type=int,choices=range(1,5),default=4,help='Parallel compiler processes (1-4)')
 p.add_argument('--out-dir',type=Path,default=root,help='Directory for finished executables')
 p.add_argument('--lto',action='store_true',help='Experimental link-time optimization; keep default build unchanged')
-p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile for Land 2 editions')
+p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile (all editions)')
 a=p.parse_args()
 a.out_dir=a.out_dir.resolve();a.out_dir.mkdir(parents=True,exist_ok=True)
 if a.game in ('both','all'):
@@ -54,9 +54,9 @@ else:
   # Use that dispatch directly, including after bank changes and interrupts.
   files.remove(g/'rom.c')
   flags+=['-DSML2']
-  if a.small_aot:flags+=['-DSML_AOT_SMALL']
  else:
   flags+=['-DGB_RECOMPILED_DISPATCH']
+ if a.small_aot:flags+=['-DSML_AOT_SMALL']
  def common(f):return compile(f,['-Dgb_interpret=gb_aot_execute'] if f.name in ('rom.c','gbrt.c') else [])
  with ThreadPoolExecutor(max_workers=a.jobs) as pool: objs=list(pool.map(common,files))
  objs+=[compile(root/'aot'/f'{a.game}.c',suffix='_hybrid'),compile(runtime/'src/interpreter.c')]

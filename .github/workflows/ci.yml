@@ -93,7 +93,7 @@ jobs:
           CXX=g++ python3 stability/test-linux.py
       - name: Build and run experimental Linux LTO frontends
         run: CXX=g++ python3 stability/test-linux.py --lto
-      - name: Build and run lower-memory Linux Land 2 profile
+      - name: Build and run lower-memory Linux profile (all editions)
         run: CXX=g++ python3 stability/test-linux.py --small-aot
       - name: Check that no private game inputs are tracked
         run: |
@@ -162,6 +162,13 @@ jobs:
           $env:LLD_LINK = (Get-Command lld-link.exe).Source
           python win95/build.py --game both --jobs 2 --out-dir "$env:RUNNER_TEMP/land1-synthetic"
           if ($LASTEXITCODE) { throw 'Land 1 synthetic Win32 build failed' }
+      - name: Build both Land 1 Win32 small-AOT frontends with synthetic code
+        shell: powershell
+        run: |
+          $env:CLANG = (Get-Command clang.exe).Source
+          $env:LLD_LINK = (Get-Command lld-link.exe).Source
+          python win95/build.py --game both --small-aot --jobs 2 --out-dir "$env:RUNNER_TEMP/land1-small"
+          if ($LASTEXITCODE) { throw 'Land 1 small-AOT Win32 build failed' }
       - name: Build and exercise the standalone Win32 selector
         shell: powershell
         run: ./stability/test-selector.ps1

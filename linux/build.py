@@ -38,8 +38,8 @@ def build(game, out, jobs, no_audio=False, lto=False, small_aot=False):
     if game in ('mono','sml2'): flags += ['-DSML_MONO','-DGB_INDEXED_DMG']
     if game in ('sml2','sml2dx'):
         flags += ['-DSML2']
-        if small_aot: flags += ['-DSML_AOT_SMALL']
     else: flags += ['-DGB_RECOMPILED_DISPATCH']
+    if small_aot: flags += ['-DSML_AOT_SMALL']
     files = [g/'rom_rom.c',r/'game.c',r/'frame-audio.c',r/'pcm.c',ROOT/'linux/frontend.c',
              vendor/'minigb_apu.c',*(rt/'src'/p for p in ('gbrt.c','ppu.c','hwtrace.c','interpreter.c')),aot]
     if game in ('mono','dx'): files.append(g/'rom.c')
@@ -70,7 +70,7 @@ def main():
     p.add_argument('--game',choices=[*NAMES,'all','both','selector'],default='all')
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida-linux')
-    p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile for Land 2 editions')
+    p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile (all editions)')
     p.add_argument('--lto',action='store_true',help='Experimental link-time optimization')
     p.add_argument('--no-audio',action='store_true',help='Build silent frontend without ALSA development files')
     p.add_argument('--generated',action='store_true',help='Use existing generated inputs (CI/internal)')

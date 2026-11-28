@@ -9,7 +9,7 @@ if __name__=='__main__':
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida')
     p.add_argument('--lto',action='store_true',help='Experimental Win32 link-time optimization')
-    p.add_argument('--small-aot',action='store_true',help='Optional lower-memory Land 2 native-handler profile')
+    p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile (all editions)')
     a=p.parse_args()
     try:
         if a.game != 'selector':
