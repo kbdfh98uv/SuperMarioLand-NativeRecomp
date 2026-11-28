@@ -35,7 +35,7 @@ for width,height in [(800,600),(1920,1080)]:
     black=brush(4);assert black;assert stretchmode(dc,3)
     results=[[],[]];expected=None
     try:
-        for i in range(7):
+        for i in range(9):
             for mode in ((0,1) if i%2==0 else (1,0)):
                 c.memset(bits,0x77,width*height*4)
                 for rect in margins:assert fill(dc,c.byref(rect),black)

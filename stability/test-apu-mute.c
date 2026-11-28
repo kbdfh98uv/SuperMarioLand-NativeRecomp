@@ -23,7 +23,7 @@ int main(void){
   if(i%17==0){minigb_apu_audio_callback(&a,x);minigb_apu_audio_callback(&b,y);assert(!memcmp(x,y,sizeof x));assert(!memcmp(&a,&b,sizeof a));}
  }
  puts("APU muted/full state and resumed audio: OK");
- for(int repeat=0;repeat<7;repeat++){
+ for(int repeat=0;repeat<9;repeat++){
   setup(&a);double seconds[2];
   for(int mode=repeat&1,k=0;k<2;k++,mode^=1){
    struct minigb_apu_ctx z=a;clock_t start=clock();
