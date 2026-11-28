@@ -50,6 +50,7 @@ def main():
     p.add_argument('--game',choices=['sml2','sml2dx','both'],default='both')
     p.add_argument('--synthetic',action='store_true',help='Use isolated ROM-free 60-frame workloads; no private inputs required')
     p.add_argument('--runtime-variant',type=Path,help='Alternative gbrt.c, compiled with the same flags')
+    p.add_argument('--function-report',action='store_true',help='Print exclusive costs per function for each phase')
     p.add_argument('--compiler',default=os.environ.get('CC','clang'),help='Clang by default, GCC optional for sensitivity comparison')
     p.add_argument('--cache-kib',type=int,choices=[4,8,16],default=8,help='Separate simulated I1 and D1 size (not a unified 486 cache)')
     p.add_argument('--trace-dir',type=Path,help='Optional local raw instruction/jump profiles and disassembly; never upload private profiles')
@@ -107,15 +108,25 @@ def main():
                     actual.append((result.stdout,save.read_bytes()))
                 if expected is None:expected=actual
                 if actual!=expected:raise SystemExit(f'{game}/{name}: video/audio/SRAM mismatch')
-                count=0
+                count={}
                 for j,phase in enumerate(('new','resume')):
                     log=Path(str(prefix)+'-'+phase+'.callgrind')
                     result=run(['valgrind','--tool=callgrind','--instr-atstart=no','--error-exitcode=99',
+                        '--cache-sim=yes','--branch-sim=yes',f'--I1={a.cache_kib*1024},4,16',f'--D1={a.cache_kib*1024},4,16','--LL=262144,4,16',
+                        *(['--dump-instr=yes','--collect-jumps=yes','--compress-pos=no','--compress-strings=no'] if a.trace_dir else []),
                         '--callgrind-out-file='+str(log),exe,phase,save,'--timing'],root,
                         capture_output=True,text=True,timeout=300)
                     if save.read_bytes()!=expected[j][1]:raise SystemExit('Timed SRAM mismatch')
-                    count+=count_dump(Path(str(log)+'.1'))
+                    dump=Path(str(log)+'.1')
+                    for k,v in count_dump(dump).items():count[k]=count.get(k,0)+v
+                    if a.trace_dir:shutil.copyfile(dump,a.trace_dir/(prefix.name+'-'+phase+'.callgrind'))
+                    if a.function_report:
+                        print(game,name,phase,'exclusive function costs:',flush=True)
+                        run(['callgrind_annotate','--inclusive=no','--threshold=100','--auto=no','--show=Ir',dump],root)
                 counts[name]=count
-                print(game,name,'Ir',count,'bytes',exe.stat().st_size,flush=True)
-            for name,value in counts.items():print(game,name,'Ir change (%)',100*(value/counts['normal']-1),flush=True)
+                print(game,name,'events',count,'text bytes',text_size,'file bytes',exe.stat().st_size,flush=True)
+            for name,value in counts.items():
+                delta=100*(value['Ir']/counts['normal']['Ir']-1)
+                qualifies=delta<=-5 and sizes[name]<=sizes['normal']*1.02 and value['I1mr']<=counts['normal']['I1mr']*1.05
+                print(game,name,'Ir change (%)',delta,'screening threshold passed',qualifies,flush=True)
 if __name__=='__main__':main()
