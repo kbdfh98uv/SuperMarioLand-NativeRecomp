@@ -1,6 +1,7 @@
 """Build actual Win32 Land 2 frontends using synthetic cartridges only."""
 from pathlib import Path
 import os
+import argparse
 import time
 import shutil
 import subprocess
@@ -77,6 +78,11 @@ def launch_check(exe, cwd):
 
 def run(args, cwd):
     subprocess.run([str(x) for x in args], cwd=cwd, check=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--land1', action='store_true', help='Build both Land 1 targets on a Linux host with Clang/LLD')
+args = parser.parse_args()
+if args.land1 and os.name == 'nt': parser.error('--land1 is a Linux host check')
+games = ('mono','dx') if args.land1 else ('sml2','sml2dx')
 with tempfile.TemporaryDirectory(prefix='sml-win32-') as tmp:
     root = Path(tmp) / 'source'
     root.mkdir()
@@ -96,9 +102,23 @@ for game, size, header in [('sml2', 512*1024, (0, 3, 4, 2)),
     rom[0x143], rom[0x147], rom[0x148], rom[0x149] = header
     prepare(game, bytes(rom))
 """
+    if args.land1:
+        script = """
+from preparar_roms import prepare
+for game,size,h in [('mono',65536,(0,1,1,0)),('dx',262144,(0xc0,0x1b,3,2))]:
+    rom=bytearray([0x76])*size
+    rom[0x100:0x104]=bytes([0xc3,0x50,0x01,0])
+    rom[0x150:0x152]=bytes([0x18,0xfe])
+    rom[0x134:0x143]=b'SYNTHETIC'+bytes(6)
+    rom[0x143],rom[0x147],rom[0x148],rom[0x149]=h
+    rom[0x14d]=(-sum(rom[0x134:0x14d])-25)&255
+    rom[0x14e:0x150]=bytes(2)
+    rom[0x14e:0x150]=(sum(rom)&65535).to_bytes(2,'big')
+    prepare(game,bytes(rom))
+"""
     run([sys.executable, '-c', script], root)
     out = root/'out'
-    for game in ('sml2', 'sml2dx'):
+    for game in games:
         run([sys.executable, 'win95/build.py', '--game', game, '--jobs', '2', '--out-dir', out], root)
     exes = list(out.glob('*.exe'))
     assert len(exes) == 2

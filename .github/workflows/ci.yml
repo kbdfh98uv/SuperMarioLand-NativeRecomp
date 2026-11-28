@@ -67,6 +67,8 @@ jobs:
         run: CC=gcc sh stability/probar-sml2.sh
       - name: Synthetic large ROM AOT address separation
         run: python3 stability/test-aot-large-rom.py
+      - name: Cross-build both Land 1 Win32 frontends with synthetic cartridges
+        run: CXX=g++ python3 stability/test-win32-build.py --land1
       - name: Check that no private game inputs are tracked
         run: |
           python3 - <<'PY'
