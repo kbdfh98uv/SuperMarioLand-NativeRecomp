@@ -390,28 +390,60 @@ static void prepare_tile_palette(uint8_t palette) {
 static void draw_dmg_span(GBPPU *ppu, GBContext *ctx, uint8_t *out, uint8_t *prio,
                           unsigned length, unsigned map_x, unsigned map_y, uint16_t map) {
     const uint8_t *row = ctx->vram + (map - 0x8000) + (map_y >> 3) * 32;
-    while (length) {
-        uint8_t tile = row[(map_x >> 3) & 31];
-        uint16_t address = get_tile_data_addr(ppu, tile, false) - 0x8000 + (map_y & 7) * 2;
-        uint8_t low = ctx->vram[address], high = ctx->vram[address + 1];
-        if ((map_x & 7) == 0 && length >= 8) {
-            unsigned a = (high & 0xf0) | (low >> 4);
-            unsigned b = ((high & 15) << 4) | (low & 15);
-            memcpy(out, tile_shades[a], 4); memcpy(out + 4, tile_shades[b], 4);
-            memcpy(prio, tile_raw[a], 4); memcpy(prio + 4, tile_raw[b], 4);
-            map_x += 8; length -= 8; out += 8; prio += 8;
-        } else {
-            unsigned count = 8 - (map_x & 7);
-            if (count > length) count = length;
-            length -= count;
-            while (count--) {
-                unsigned bit = 7 - (map_x++ & 7);
-                unsigned color = ((low >> bit) & 1) | (((high >> bit) & 1) << 1);
-                *prio++ = color;
-                *out++ = apply_palette(color, ppu->bgp);
-            }
+    const bool unsigned_tiles = (ppu->lcdc & LCDC_TILE_DATA) != 0;
+    const uint8_t *planes = ctx->vram + (unsigned_tiles ? 0 : 0x1000) + (map_y & 7) * 2;
+    unsigned offset = map_x & 7, col = (map_x >> 3) & 31;
+    /* Partial leading/trailing tiles preserve arbitrary scroll and WX. */
+    if (offset && length) {
+        int tile = unsigned_tiles ? row[col] : (int8_t)row[col];
+        const uint8_t *data = planes + tile * 16;
+        unsigned count = 8 - offset;
+        if (count > length) count = length;
+        length -= count;
+        for (unsigned i=0; i<count; ++i) {
+            unsigned bit = 7 - offset - i;
+            unsigned color = ((data[0] >> bit) & 1) | (((data[1] >> bit) & 1) << 1);
+            *prio++ = color; *out++ = apply_palette(color, ppu->bgp);
+        }
+        col = (col + 1) & 31;
+    }
+    while (length >= 8) {
+        int tile = unsigned_tiles ? row[col] : (int8_t)row[col];
+        const uint8_t *data = planes + tile * 16;
+        unsigned low = data[0], high = data[1];
+        unsigned a = (high & 0xf0) | (low >> 4);
+        unsigned b = ((high & 15) << 4) | (low & 15);
+        __builtin_memcpy(out, tile_shades[a], 4); __builtin_memcpy(out + 4, tile_shades[b], 4);
+        __builtin_memcpy(prio, tile_raw[a], 4); __builtin_memcpy(prio + 4, tile_raw[b], 4);
+        col = (col + 1) & 31; length -= 8; out += 8; prio += 8;
+    }
+    if (length) {
+        int tile = unsigned_tiles ? row[col] : (int8_t)row[col];
+        const uint8_t *data = planes + tile * 16;
+        for (unsigned i=0; i<length; ++i) {
+            unsigned bit = 7 - i;
+            unsigned color = ((data[0] >> bit) & 1) | (((data[1] >> bit) & 1) << 1);
+            *prio++ = color; *out++ = apply_palette(color, ppu->bgp);
         }
     }
+}
+
+/* Four source bits expanded into byte-sized palette indices. */
+static const uint32_t expand4[16] = {
+    0x00000000u, 0x01000000u, 0x00010000u, 0x01010000u, 0x00000100u, 0x01000100u, 0x00010100u, 0x01010100u, 0x00000001u, 0x01000001u, 0x00010001u, 0x01010001u, 0x00000101u, 0x01000101u, 0x00010101u, 0x01010101u
+};
+static inline void cgb_four(uint8_t *out, uint32_t *rgb, uint8_t *prio,
+                            const uint32_t *palette, unsigned lo, unsigned hi, unsigned priority) {
+    uint32_t packed = expand4[lo] | (expand4[hi] << 1);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    __builtin_memcpy(out, &packed, 4);
+    uint32_t priorities = packed | (priority * 0x01010101u);
+    __builtin_memcpy(prio, &priorities, 4);
+#else
+    for (unsigned i=0; i<4; ++i) { out[i]=(packed>>(i*8))&3; prio[i]=out[i]|priority; }
+#endif
+    rgb[0]=palette[packed&3]; rgb[1]=palette[(packed>>8)&3];
+    rgb[2]=palette[(packed>>16)&3]; rgb[3]=palette[packed>>24];
 }
 
 /* CGB tile spans: fetch each tile row and its attributes once per span.
@@ -430,6 +462,13 @@ static void draw_cgb_span(GBPPU *ppu, GBContext *ctx, uint8_t *out, uint32_t *rg
         uint8_t low = ctx->vram[address], high = ctx->vram[address + 1];
         const uint32_t *palette = ppu->bg_rgb + (attrs & BG_ATTR_PALETTE) * 4;
         unsigned priority = attrs & BG_ATTR_PRIORITY;
+        if (!(map_x & 7) && length >= 8) {
+            if (attrs & BG_ATTR_FLIP_X) { low=reverse_bits(low); high=reverse_bits(high); }
+            cgb_four(out,rgb,prio,palette,low>>4,high>>4,priority);
+            cgb_four(out+4,rgb+4,prio+4,palette,low&15,high&15,priority);
+            out+=8; rgb+=8; prio+=8; length-=8; map_x+=8;
+            continue;
+        }
         unsigned count = 8 - (map_x & 7);
         if (count > length) count = length;
         length -= count;
@@ -494,6 +533,61 @@ static void draw_dmg_background(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
                       split + 7 - ppu->wx, ppu->window_line++, get_window_tilemap_addr(ppu));
     }
 }
+
+#ifdef SML_PPU_TEST
+static void draw_dmg_span_reference(GBPPU *ppu, GBContext *ctx, uint8_t *out, uint8_t *prio,
+                          unsigned length, unsigned map_x, unsigned map_y, uint16_t map) {
+    const uint8_t *row = ctx->vram + (map - 0x8000) + (map_y >> 3) * 32;
+    while (length) {
+        uint8_t tile = row[(map_x >> 3) & 31];
+        uint16_t address = get_tile_data_addr(ppu, tile, false) - 0x8000 + (map_y & 7) * 2;
+        uint8_t low = ctx->vram[address], high = ctx->vram[address + 1];
+        if ((map_x & 7) == 0 && length >= 8) {
+            unsigned a = (high & 0xf0) | (low >> 4);
+            unsigned b = ((high & 15) << 4) | (low & 15);
+            memcpy(out, tile_shades[a], 4); memcpy(out + 4, tile_shades[b], 4);
+            memcpy(prio, tile_raw[a], 4); memcpy(prio + 4, tile_raw[b], 4);
+            map_x += 8; length -= 8; out += 8; prio += 8;
+        } else {
+            unsigned count = 8 - (map_x & 7);
+            if (count > length) count = length;
+            length -= count;
+            while (count--) {
+                unsigned bit = 7 - (map_x++ & 7);
+                unsigned color = ((low >> bit) & 1) | (((high >> bit) & 1) << 1);
+                *prio++ = color;
+                *out++ = apply_palette(color, ppu->bgp);
+            }
+        }
+    }
+}
+
+static void draw_dmg_background_reference(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
+    uint8_t *out = &ppu->framebuffer[ppu->ly * GB_SCREEN_WIDTH];
+    if (!(ppu->lcdc & LCDC_BG_ENABLE)) {
+        memset(out, 0, GB_SCREEN_WIDTH);
+        memset(prio, 0, GB_SCREEN_WIDTH);
+        return;
+    }
+    prepare_tile_palette(ppu->bgp);
+    int split = GB_SCREEN_WIDTH;
+    bool window = (ppu->lcdc & LCDC_WINDOW_ENABLE) && ppu->wx <= 166 && ppu->wy <= ppu->ly;
+    if (window) split = ppu->wx < 7 ? 0 : ppu->wx - 7;
+    draw_dmg_span_reference(ppu, ctx, out, prio, split, ppu->scx,
+                  (ppu->ly + ppu->scy) & 255, get_bg_tilemap_addr(ppu));
+    if (window) {
+        ppu->window_triggered = true;
+        draw_dmg_span_reference(ppu, ctx, out + split, prio + split, GB_SCREEN_WIDTH - split,
+                      split + 7 - ppu->wx, ppu->window_line++, get_window_tilemap_addr(ppu));
+    }
+}
+
+void ppu_test_dmg_reference_scanline(GBPPU *ppu, GBContext *ctx) {
+    uint8_t prio[GB_SCREEN_WIDTH];
+    draw_dmg_background_reference(ppu, ctx, prio);
+    render_sprites_scanline(ppu, ctx, prio);
+}
+#endif
 
 void ppu_render_scanline(GBPPU* ppu, GBContext* ctx) {
     uint8_t bg_prio[GB_SCREEN_WIDTH];
