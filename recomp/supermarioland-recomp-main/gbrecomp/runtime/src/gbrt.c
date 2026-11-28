@@ -743,7 +743,11 @@ void gb_write8(GBContext* ctx, uint16_t addr, uint8_t value) {
                 if(max_bank && ctx->rom_bank >= max_bank)ctx->rom_bank %= max_bank;
             } else if (addr < 0x6000) {
                 /* RAM Bank Number (0-15) */
+#if defined(SML2) && !defined(SML_MONO)
+                ctx->ram_bank = 0; /* Land 2 DX has a single 8 KiB SRAM bank. */
+#else
                 ctx->ram_bank = value & 0x0F;
+#endif
             }
             /* 0x6000-0x7FFF: Unused for MBC5 */
         }

@@ -1,10 +1,10 @@
-# Super Mario Land Native Recomp
+# Super Mario Land Native Collection
 
 English · [Español](README.es.md)
 
 [![ROM-free CI](https://github.com/kbdfh98uv/SuperMarioLand-NativeRecomp/actions/workflows/ci.yml/badge.svg)](https://github.com/kbdfh98uv/SuperMarioLand-NativeRecomp/actions/workflows/ci.yml)
 
-An unofficial, lightweight Windows frontend and hybrid static recompilation toolchain for Super Mario Land (DMG) and Super Mario Land DX 2.0 (CGB). The goal is low resource usage on older PCs. This repository contains the engine, recompilation tools and build scripts, **not** Nintendo's game, generated game code, ROMs, IPS patches or playable binaries. Bring your own legally obtained files and build locally.
+An unofficial, lightweight Windows frontend and hybrid static recompilation toolchain for four editions of Super Mario Land and Super Mario Land 2 (original and DX). Both Land 2 editions are experimental. See [collection status and replay instructions](COLLECTION.md). The goal is low resource usage on older PCs. This repository contains the engine, recompilation tools and build scripts, **not** Nintendo's game, generated game code, ROMs, IPS patches or playable binaries. Bring your own legally obtained files and build locally.
 
 ## Features
 
@@ -34,9 +34,9 @@ Gameplay frames cropped and resized from earlier runtime tests; the monochrome i
 
 1. Download or clone this repository and extract it into a writable folder.
 2. Open **`Abrir compilador.cmd`** (the graphical compiler). No installer or administrator rights needed. The first setup fetches pinned Python and LLVM-MinGW packages from official distributors into `.herramientas/`; later builds reuse them offline. Approximately 156 MiB of downloads; allow at least 2 GB of free disk space.
-3. Select Mono, DX or both and click **Compilar**. Select your own ROM(s) and the DX 2.0 IPS when prompted. See [private inputs and hashes](roms/README.md). Alternatively put the files under `roms/` using the documented names. For an already-patched DX ROM, place `smldx.gbc` there before compiling.
-4. The tool builds the host C++ recompiler, generates the game-specific C and AOT tables locally, and links the chosen game into `salida/`. The first build can be slower. Select one compiler job on a low-memory PC.
-5. Play using the corresponding GUI button or open the output EXE. Do not publish the generated game files or executables.
+3. Select an edition, both Land 1 editions or **Coleccion completa (4 ediciones)** and click **Compilar**. Select your own ROM(s) and the DX 2.0 IPS when prompted. See [private inputs and hashes](roms/README.md). Alternatively put the files under `roms/` using the documented names. For an already-patched DX ROM, place `smldx.gbc` there before compiling.
+4. The tool generates game-specific C and AOT tables locally and links the selected editions into `salida/`. The first build can be slower. Select one compiler job on a low-memory PC.
+5. Open **`salida/Coleccion.exe`** to choose among installed editions, or open a game EXE directly. Do not publish the generated game files or executables.
 
 The GUI is written in PowerShell/Windows Forms; `Abrir compilador.cmd` runs it with a process-local execution-policy override. The optional `Compilador.exe` launcher can be built locally with `compilador/build_launcher.py` after setting `CLANG` and `LLD_LINK`. It is not required or distributed here. The toolchain is portable but the GUI requires Windows PowerShell 5.1 and Windows Forms. The compiler is for modern Windows x64; the games target Win32 x86. Windows 95 is an **unverified compatibility target**, not a certified supported platform.
 
@@ -48,6 +48,8 @@ With Python 3, a host C++20 compiler and LLVM Clang / LLD available, place the r
 python compilar.py --game mono --jobs 2
 python compilar.py --game dx --jobs 2
 python compilar.py --game both --jobs 1
+python compilar.py --game sml2dx --jobs 2
+python compilar.py --game all --jobs 2
 ```
 
 `CLANG`, `LLD_LINK` and `CXX` can override the tool paths. On Windows the host C++ compiler must target x86-64 MinGW (the bundled LLVM-MinGW download supplies the C++ toolchain). `--out-dir` selects the output directory. Use `python preparar_roms.py --game mono` or `--game dx` to generate local sources only. Delete `build/local/` to force regeneration. Linux can cross-compile the Win32 game using compatible host C++ and LLVM tools; the GUI is Windows-only.
@@ -66,7 +68,7 @@ python compilar.py --game both --jobs 1
 | F3 | Original 10:9 / stretch |
 | F11 | Fullscreen / windowed |
 
-DX: Shift selects OPTIONS, Enter opens it, Shift moves between settings, Z changes the value and Enter closes. Cartridge RAM is saved locally to `smldx.sav`.
+In Land 1 DX, Shift selects OPTIONS, Enter opens it, Shift moves between settings, Z changes the value and Enter closes. Cartridge RAM is saved locally to `smldx.sav`. Land 2 and Land 2 DX use `sml2.sav` and `sml2dx.sav` respectively.
 
 ## Source layout and verification
 

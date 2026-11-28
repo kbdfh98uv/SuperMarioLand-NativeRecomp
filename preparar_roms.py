@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build game-derived code locally from user-provided ROMs. No ROM downloads."""
-import argparse, hashlib, os, shutil, subprocess, sys, tempfile
+import argparse, hashlib, os, subprocess, sys, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT / 'recomp/supermarioland-recomp-main'
@@ -8,12 +8,15 @@ RECOMP = PROJECT / 'gbrecomp/recompiler'
 INPUT = ROOT / 'roms'
 WORK = ROOT / 'build/local'
 SML2_SHA = 'bba408539ecbf8d322324956d859bc86e2a9977b'
+SML2DX_PATCH_SHA256 = 'f4188e49044517db6f006528d64cbca02c7711ec3b85b179b89541c2c52f259a'
+SML2DX_SHA256 = '1dd604a91b9ee99ef381cc795da3ae28c72d04ba9de78b355df829e56ce49c46'
 MONO_SHA = '418203621b887caa090215d97e3f509b79affd3e'
 BASE_SHA = '3a4ddb39b234a67ffb361ee7abc3d23e0a8b1c89'
 DX_SHA = 'e33874064bba13f8871a8bfe8e5c695ab2e49580'
 PATCH_SHA256 = '0eea0525561e43caafbaf8d565dad5972fba25d1a1eb026114648c3d13edf5a0'
 
-def apply_ips(data,patch):
+def apply_ips(data, patch, max_size=262144):
+    if len(data) > max_size: raise ValueError('ROM base demasiado grande')
     if not patch.startswith(b'PATCH'): raise ValueError('IPS invalido')
     out=bytearray(data); p=5
     def take(n):
@@ -28,12 +31,12 @@ def apply_ips(data,patch):
         else:
             n=int.from_bytes(take(2),'big'); v=take(1)*n
             if not n: raise ValueError('RLE vacio')
-        if off+n>262144: raise ValueError('IPS excede los 256 KiB esperados')
+        if off+n>max_size: raise ValueError(f'IPS excede el limite de {max_size} bytes')
         if off+n>len(out): out.extend(b'\0'*(off+n-len(out)))
         out[off:off+n]=v
     if len(patch)-p==3:
         n=int.from_bytes(take(3),'big')
-        if n>262144: raise ValueError('Tamano IPS invalido')
+        if n>max_size: raise ValueError('Tamano IPS invalido')
         out=out[:n]+b'\0'*max(0,n-len(out))
     elif p!=len(patch): raise ValueError('Datos extra tras EOF')
     return bytes(out)
@@ -58,6 +61,16 @@ def get_rom(game):
         data = read_checked(INPUT/'sml2.gb', SML2_SHA)
         if len(data)!=524288 or tuple(data[i] for i in (0x147,0x148,0x149))!=(3,4,2):
             raise ValueError('Se esperaba Super Mario Land 2 DMG/MBC1, 512 KiB ROM y 8 KiB RAM.')
+        return data
+    if game == 'sml2dx':
+        patched = INPUT/'sml2dx.gbc'
+        if patched.is_file():
+            return read_checked(patched, SML2DX_SHA256, 'sha256')
+        base = read_checked(INPUT/'sml2.gb', SML2_SHA)
+        patch = read_checked(INPUT/'sml2dx.ips', SML2DX_PATCH_SHA256, 'sha256')
+        data = apply_ips(base, patch, max_size=1024*1024)
+        if hashlib.sha256(data).hexdigest() != SML2DX_SHA256:
+            raise ValueError('El resultado del IPS no coincide con Super Mario Land 2 DX 1.8.1 USA/Europe.')
         return data
     patched = INPUT/'smldx.gbc'
     if patched.is_file():
@@ -101,30 +114,47 @@ def host_tool():
     return tool
 
 def prepare(game, data):
-    tool = host_tool()
-    dest = PROJECT/({'mono':'generated','dx':'generated_dx','sml2':'generated_sml2'}[game])
+    land2 = game in ('sml2', 'sml2dx')
+    tool = None if land2 else host_tool()
+    WORK.mkdir(parents=True, exist_ok=True)
+    dest = PROJECT/('generated' if game == 'mono' else 'generated_' + game)
     aot = ROOT/'aot'/f'{game}.c'
     trace = ROOT/'aot'/f'{game}.trace'
     interpreter = PROJECT/'gbrecomp/runtime/src/interpreter.c'
-    signature = hashlib.sha256(data).hexdigest()+hashlib.sha256(tool.read_bytes()).hexdigest()+digest_paths([ROOT/'aot/generate.py',interpreter,Path(__file__).resolve()]+([trace] if trace.is_file() else []))
+    signature = hashlib.sha256(data).hexdigest()+digest_paths([ROOT/'aot/generate.py',interpreter,Path(__file__).resolve()]+([trace] if trace.is_file() else []))
+    if tool:
+        signature += hashlib.sha256(tool.read_bytes()).hexdigest()
     stamp=WORK/f'{game}.stamp'
-    if all((dest/n).is_file() for n in ('rom.c','rom.h','rom_rom.c')) and aot.is_file() and stamp.is_file() and stamp.read_text()==signature:
+    sources = ('rom_rom.c',) if land2 else ('rom.c','rom.h','rom_rom.c')
+    if all((dest/n).is_file() for n in sources) and aot.is_file() and stamp.is_file() and stamp.read_text()==signature:
         print(f'{game}: codigo generado local actualizado.',flush=True); return
     print(f'{game}: generando C y tablas AOT desde la ROM validada...',flush=True)
+    # A failed regeneration must never leave an old, valid-looking stamp.
+    stamp.unlink(missing_ok=True)
+    dest.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as d:
-        d=Path(d); rom=d/('rom.gbc' if game=='dx' else 'rom.gb'); rom.write_bytes(data); gen=d/'gen'
-        run([tool,rom.relative_to(ROOT),'-o',gen.relative_to(ROOT),'--no-comments'])
-        dest.mkdir(parents=True,exist_ok=True)
-        for name in ('rom.c','rom.h','rom_rom.c'):
-            shutil.copyfile(gen/name,dest/name)
+        d=Path(d)
+        if land2:
+            source = d/'rom_rom.c'
+            with source.open('w', encoding='ascii') as out:
+                out.write('#include <stdint.h>\n#include <stddef.h>\nconst uint8_t rom_data[] = {\n')
+                for pos in range(0, len(data), 32):
+                    out.write(','.join(f'0x{x:02x}' for x in data[pos:pos+32])+',\n')
+                out.write('};\nconst size_t rom_size = sizeof rom_data;\n')
+            os.replace(source, dest/source.name)
+        else:
+            rom=d/('rom.gbc' if game=='dx' else 'rom.gb'); rom.write_bytes(data); gen=d/'gen'
+            run([tool,rom.relative_to(ROOT),'-o',gen.relative_to(ROOT),'--no-comments'])
+            for name in sources:
+                os.replace(gen/name,dest/name)
     run([sys.executable,ROOT/'aot/generate.py',aot,*([trace] if trace.is_file() else [])])
     stamp.write_text(signature)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--game',choices=['mono','dx','sml2','both','all'],default='both')
+    parser.add_argument('--game',choices=['mono','dx','sml2','sml2dx','both','all'],default='both')
     args=parser.parse_args()
-    games={'both':('mono','dx'),'all':('mono','dx','sml2')}.get(args.game,(args.game,))
+    games={'both':('mono','dx'),'all':('mono','dx','sml2','sml2dx')}.get(args.game,(args.game,))
     # Validate every requested input before any compilation.
     inputs={game:get_rom(game) for game in games}
     for game,data in inputs.items(): prepare(game,data)

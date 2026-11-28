@@ -1,0 +1,6 @@
+{
+  "mono":   { "label": "Super Mario Land",                      "exe": "Super_Mario_Land_Recomp_Windows95.exe" },
+  "dx":     { "label": "Super Mario Land DX",                   "exe": "Super_Mario_Land_DX_Recomp_Windows95.exe" },
+  "sml2":   { "label": "Super Mario Land 2 (experimental)",     "exe": "Super_Mario_Land_2_Recomp_Windows95.exe" },
+  "sml2dx": { "label": "Super Mario Land 2 DX (experimental)",  "exe": "Super_Mario_Land_2_DX_Recomp_Windows95.exe" }
+}

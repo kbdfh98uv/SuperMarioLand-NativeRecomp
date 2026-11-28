@@ -1,0 +1,59 @@
+/* Replay the USA/Europe v1.0 first slot with the release CPU and PPU. */
+#include "game.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+extern uint8_t game_test_peek(uint16_t);
+static uint8_t save[GAME_SAVE_SIZE], check[GAME_SAVE_SIZE];
+
+static uint8_t input(unsigned frame) {
+    if ((frame >= 180 && frame < 184) || (frame >= 340 && frame < 344)) return PAD_START;
+    if (frame >= 470 && frame < 474) return PAD_A;
+    if (frame < 550) return 0;
+    return PAD_RIGHT | PAD_B | (frame % 52 < 20 ? PAD_A : 0);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    int resume = strcmp(argv[1], "resume") == 0;
+    if (resume) {
+        FILE *f = fopen(argv[2], "rb");
+        assert(f && fread(save, 1, sizeof save, f) == sizeof save && fgetc(f) == EOF);
+        fclose(f);
+        game_import_save(save);
+    }
+    assert(game_start());
+    if (resume) {
+        game_export_save(check);
+        assert(memcmp(save, check, sizeof save) == 0);
+    }
+    uint32_t video = 2166136261u, sound = 2166136261u;
+    int16_t audio[AUDIO_FRAMES_MAX*2];
+    for (unsigned frame = 0; frame < 1500; ++frame) {
+        assert(game_frame(input(frame), audio));
+        for (int i = 0; i < GAME_WIDTH*GAME_HEIGHT; ++i) {
+#ifdef SML_MONO
+            video = (video ^ game_shades[i]) * 16777619u;
+#else
+            video = (video ^ game_rgb[i]) * 16777619u;
+#endif
+        }
+        for (unsigned i = 0; i < AUDIO_FRAMES_MAX*2; ++i)
+            sound = (sound ^ (uint16_t)audio[i]) * 16777619u;
+        if (!resume) {
+            uint8_t mode = game_test_peek(0xff9b);
+            if (frame == 119) assert(mode == 0x01); /* title */
+            if (frame == 239) assert(mode == 0x1a); /* file selection */
+            if (frame == 419) assert(mode == 0x0c); /* map */
+            if (frame == 659) assert(mode == 0x04); /* playable level */
+        }
+    }
+    game_export_save(save);
+    FILE *f = fopen(argv[2], "wb");
+    assert(f && fwrite(save, 1, sizeof save, f) == sizeof save);
+    assert(fclose(f) == 0);
+    printf("%08x %08x\n", video, sound);
+    game_stop();
+    return 0;
+}

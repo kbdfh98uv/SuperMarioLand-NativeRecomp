@@ -1,8 +1,6 @@
 #include "game.h"
 #include "gbrt.h"
-#ifndef DX_EXTERNAL_ROM
-#include "rom.h"
-#else
+#ifdef DX_EXTERNAL_ROM
 static const uint8_t *rom_data;
 static size_t rom_size;
 bool game_load_rom(const uint8_t *data, size_t length) {
@@ -23,7 +21,7 @@ _Static_assert(AUDIO_FRAMES_MAX == AUDIO_SAMPLES + 1,
 extern const uint8_t rom_data[];
 extern const size_t rom_size;
 #endif
-/* DX has battery-backed MBC5 RAM. Retain it across in-game resets. */
+/* Battery-backed editions use the cartridge SRAM. Retain it across in-game resets. */
 static uint8_t cart_ram[GAME_SAVE_SIZE];
 void game_import_save(const uint8_t *data) { memcpy(cart_ram, data, sizeof cart_ram); }
 void game_export_save(uint8_t *data) { memcpy(data, cart_ram, sizeof cart_ram); }
@@ -41,7 +39,10 @@ static bool half_rate, draw_next;
 
 bool game_start(void)
 {
- #if defined(SML2)
+#if defined(SML2) && !defined(SML_MONO)
+    if (rom_size != 1048576 || rom_data[0x143] != 0xc0 || rom_data[0x147] != 0x1b ||
+        rom_data[0x148] != 5 || rom_data[0x149] != 2) return false;
+#elif defined(SML2)
     if (rom_size != 524288 || rom_data[0x147] != 3 || rom_data[0x148] != 4 || rom_data[0x149] != 2) return false;
 #elif defined(SML_MONO)
     if (rom_size != 65536 || rom_data[0x147] != 1 || rom_data[0x148] != 1 || rom_data[0x149] != 0) return false;

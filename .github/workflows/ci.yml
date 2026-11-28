@@ -42,10 +42,18 @@ jobs:
                   pass
               else:
                   raise AssertionError('Malformed IPS accepted')
+          expansion = b'PATCH\x04\x00\x00\x00\x01ZEOF'
+          try:
+              apply_ips(b'abc', expansion)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError('Land 1 patch limit lost')
+          assert apply_ips(b'abc', expansion, 1024*1024)[0x40000:] == b'Z'
           ops, helpers = runpy.run_path('aot/generate.py')['load_ops']()
           assert set(ops) == set(range(256)) and helpers
           PY
-      - name: Synthetic DMG MBC1 and SRAM tests
+      - name: Land 2 DMG and CGB mapper, SRAM and frame tests
         run: CC=gcc sh stability/probar-sml2.sh
       - name: Synthetic large ROM AOT address separation
         run: python3 stability/test-aot-large-rom.py
@@ -54,7 +62,7 @@ jobs:
           python3 - <<'PY'
           import subprocess, re
           paths = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
-          forbidden = [p for p in paths if re.search(r'\.(gbc?|ips|bps|exe|dll|trace|sav\w*)$|/generated(?:_dx|_sml2)?/|^aot/(mono|dx|sml2)\.c$|^build/local/|^\.herramientas/', p, re.I)]
+          forbidden = [p for p in paths if re.search(r'\.(gbc?|ips|bps|exe|dll|trace|sav\w*)$|/generated(?:_dx|_sml2(?:dx)?)?/|^aot/(mono|dx|sml2(?:dx)?)\.c$|^build/local/|^\.herramientas/', p, re.I)]
           assert not forbidden, forbidden
           PY
   windows-scripts:
@@ -72,3 +80,6 @@ jobs:
             if ($errors.Count) { throw ($errors | Out-String) }
           }
           Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
+      - name: Build and exercise the standalone Win32 selector
+        shell: powershell
+        run: ./stability/test-selector.ps1

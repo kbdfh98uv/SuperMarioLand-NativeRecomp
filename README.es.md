@@ -1,8 +1,8 @@
-# Super Mario Land Native Recomp
+# Super Mario Land Native Collection
 
 [English](README.md) · Español
 
-Proyecto no oficial de recompilación estática híbrida y frontend ligero para Windows, compatible con Super Mario Land monocromático y Super Mario Land DX 2.0. Orientado a equipos de pocos recursos. **No incluye ROMs, parches IPS, código generado del juego ni ejecutables jugables.** Aportá tus propios archivos obtenidos legalmente.
+Proyecto no oficial de recompilación estática híbrida y frontend ligero para Windows, para las cuatro ediciones de Super Mario Land y Super Mario Land 2 (originales y DX). Las dos ediciones de Land 2 son experimentales. [Estado y pruebas de la colección](COLLECTION.md). Orientado a equipos de pocos recursos. **No incluye ROMs, parches IPS, código generado del juego ni ejecutables jugables.** Aportá tus propios archivos obtenidos legalmente.
 
 ## Características
 
@@ -32,9 +32,9 @@ Fotogramas de pruebas anteriores del motor, recortados y redimensionados; la ima
 
 1. Descargá o cloná el repositorio en una carpeta con permisos de escritura.
 2. Abrí **`Abrir compilador.cmd`**. La interfaz gráfica usa Windows PowerShell 5.1 y Windows Forms.
-3. Elegí Mono, DX o ambos y pulsá **Compilar**. Importá tus ROMs y el IPS cuando se soliciten. Consultá [nombres y hashes requeridos](roms/README.md).
+3. Elegí una edición, ambas de Land 1 o **Coleccion completa (4 ediciones)** y pulsá **Compilar**. Importá tus ROMs y el IPS cuando se soliciten. Consultá [nombres y hashes requeridos](roms/README.md).
 4. La primera vez se descargan Python y LLVM-MinGW portables en `.herramientas/` (aproximadamente 156 MiB; reservá 2 GB libres). Las siguientes compilaciones pueden reutilizarlos sin conexión. No se requiere administrador.
-5. El generador C++ crea el código del juego y las tablas AOT localmente. Los EXE quedan en `salida/`. Elegí un proceso simultáneo si tenés poca RAM.
+5. Las herramientas generan el código y las tablas AOT localmente. Abrí **`salida/Coleccion.exe`** para elegir entre las ediciones que compilaste. Elegí un proceso simultáneo si tenés poca RAM.
 
 El lanzador opcional `Compilador.exe` se puede construir con `compilador/build_launcher.py`, configurando CLANG y LLD_LINK. No se distribuye ni es necesario. Windows 95 es un objetivo de compatibilidad **aún no verificado**, no un sistema certificado.
 
@@ -46,6 +46,8 @@ Con Python 3, compilador C++20 de host y Clang/LLD, colocá primero los archivos
 python compilar.py --game mono --jobs 2
 python compilar.py --game dx --jobs 2
 python compilar.py --game both --jobs 1
+python compilar.py --game sml2dx --jobs 2
+python compilar.py --game all --jobs 2
 ```
 
 CLANG, LLD_LINK y CXX permiten indicar las herramientas; en Windows el compilador C++ debe apuntar a x86-64 MinGW. Usá `--out-dir` para cambiar la salida. `python preparar_roms.py --game mono` (o dx) genera únicamente las fuentes locales. Borrá `build/local/` para forzar la regeneración.
@@ -64,7 +66,7 @@ CLANG, LLD_LINK y CXX permiten indicar las herramientas; en Windows el compilado
 | F3 | Original 10:9 / estirar |
 | F11 | Pantalla completa / ventana |
 
-En DX, Shift selecciona OPTIONS, Enter abre el menú, Shift recorre las opciones, Z cambia el valor y Enter cierra. La SRAM se guarda en `smldx.sav`.
+En Land 1 DX, Shift selecciona OPTIONS, Enter abre el menú, Shift recorre las opciones, Z cambia el valor y Enter cierra. La SRAM se guarda en `smldx.sav`. Land 2 usa `sml2.sav` y Land 2 DX usa `sml2dx.sav`.
 
 ## Código y pruebas
 

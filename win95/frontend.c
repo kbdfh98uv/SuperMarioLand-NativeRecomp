@@ -131,7 +131,9 @@ static bool load_dx(void) {
 }
 #endif
 #if !defined(SML_MONO) || defined(SML2)
-#ifdef SML2
+#if defined(SML2) && !defined(SML_MONO)
+#define SAVE_NAME "sml2dx.sav"
+#elif defined(SML2)
 #define SAVE_NAME "sml2.sav"
 #else
 #define SAVE_NAME "smldx.sav"
@@ -143,6 +145,7 @@ static void load_save(void){if(read_save(SAVE_NAME)||read_save(SAVE_NAME ".bak")
 static void store_save(void){
  game_export_save(save_data);
 #ifdef SML2
+ /* The working SRAM also holds transient game data. Persist changed bytes. */
  if(!memcmp(save_data,saved_data,sizeof save_data))return;
 #else
  if(save_data[0x405]!=0x77)return; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return;

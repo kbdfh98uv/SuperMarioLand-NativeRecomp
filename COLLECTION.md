@@ -1,14 +1,28 @@
-# Native Collection — experimental phase 1
+# Super Mario Land Native Collection
 
-This branch adds an initial Super Mario Land 2 DMG build target using the existing Win32 frontend and hybrid AOT runtime. It is not a validated release.
+This branch targets 0.2.0. The Windows builder produces one standalone Win32 game per edition and a 32-bit game selector. All games use the same CPU, PPU, APU and presentation sources.
 
-- Land 1 Mono and DX retain their existing names and the `both` option.
-- `python compilar.py --game sml2 --jobs 2` builds Land 2 from a locally supplied `roms/sml2.gb`. The GUI also exposes the experimental option.
-- `--game all` builds the three variants.
-- Land 2 saves use `sml2.sav`, separately from `smldx.sav`.
-- The AOT address space separates ROM offsets from RAM, including 512 KiB cartridges.
-- No game files, generated sources or binaries are distributed.
+| Build target | Edition | Cartridge | Battery save |
+|---|---|---|---|
+| `mono` | Super Mario Land Rev 1 | DMG, MBC1 | — |
+| `dx` | Super Mario Land DX 2.0 | CGB, MBC5 | `smldx.sav` |
+| `sml2` | Super Mario Land 2 USA/Europe v1.0 | DMG, MBC1 | `sml2.sav` |
+| `sml2dx` | Super Mario Land 2 DX 1.8.1 USA/Europe | CGB, MBC5 | `sml2dx.sav` |
 
-Reference for the supported ROM revision: https://github.com/sp00nznet/supermarioland2-recomp (MIT; same recompiler family). No upstream game-derived code is copied.
+Open **Abrir compilador.cmd** and choose one edition or **Coleccion completa (4 ediciones)**. The builder validates every selected input before compiling. See the [input names and hashes](roms/README.md). From the command line, `python compilar.py --game all --jobs 2` builds all four. The default and `--game both` build the two Land 1 editions.
 
-Acceptance before merging: CI passes, locally build all three targets, test Land 2 boot, file selection, map and gameplay, save/restart and compare both Land 1 variants against existing regressions. Full playthrough and actual old Windows testing remain outstanding. Land 2 DX and standalone collection launcher are later milestones.
+Open **salida/Coleccion.exe** to play. It enables the editions present alongside it, starts the chosen game with that directory as its working directory, then exits. You can move the folder to another PC. Keep the save files there when moving an existing collection. To build just the menu, use `python compilar.py --game selector`.
+
+## Verification
+
+The Linux headless replay uses the same CPU dispatch, PPU and APU as the Land 2 Win32 builds. It compares the video and audio hashes across every frame and the complete 8 KiB SRAM against an interpreter run. It checks the title, file selection, map and first level, then reopens the save in a fresh process and repeats the input. Each edition runs 1,500 frames per pass. The two Land 1 editions retain their existing replays.
+
+After preparing the private inputs locally, run:
+
+```sh
+python preparar_roms.py --game all
+python stability/probar-coleccion.py
+python stability/probar-hibrido.py
+```
+
+GitHub Actions uses synthetic cartridges and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.
