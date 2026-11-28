@@ -18,8 +18,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check Python syntax and build the host recompiler
         run: |
-          python3 -m compileall -q compilar.py preparar_roms.py aot compilador win95 stability
+          python3 -m compileall -q compilar.py preparar_roms.py importar_roms.py aot compilador win95 stability
           CXX=g++ python3 -c "from preparar_roms import host_tool; print(host_tool())"
+      - name: Private input ZIP importer (synthetic files)
+        run: python3 stability/test-importar-roms.py
       - name: Synthetic CGB hardware tests (no game ROM)
         run: CC=gcc sh stability/probar-cgb.sh
       - name: Presentation and timing
@@ -80,6 +82,8 @@ jobs:
             if ($errors.Count) { throw ($errors | Out-String) }
           }
           Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
+      - name: Private input ZIP importer (synthetic files)
+        run: python stability/test-importar-roms.py
       - name: Build and exercise the standalone Win32 selector
         shell: powershell
         run: ./stability/test-selector.ps1

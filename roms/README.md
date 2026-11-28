@@ -20,3 +20,7 @@ Use the same USA/Europe v1.0 `sml2.gb` as the monochrome edition. Rename Toruzz'
 Alternatively place an already-patched **sml2dx.gbc** in this folder (SHA-256 `1dd604a91b9ee99ef381cc795da3ae28c72d04ba9de78b355df829e56ce49c46`). Both input routes check this output hash. The result is a 1 MiB CGB-only MBC5 cartridge with 8 KiB battery RAM.
 
 [Toruzz's release notes](https://toruzz.com/unofficial-work/sml2/) · [DX image identification](https://github.com/mstan/SuperMarioLand2Recomp/blob/master/DX.md)
+
+## Import from a local ZIP or folder
+
+From the project root, run `python importar_roms.py "C:\\path\\to\\private-inputs.zip"` (or pass a folder or individual files). The importer detects compatible revisions by their hashes, assigns the expected local filenames and ignores unsupported revisions. Use `--dry-run` to preview or `--replace` to explicitly replace conflicting local inputs. It never extracts arbitrary ZIP paths or uploads anything. This step does not compile games; run the builder afterwards.

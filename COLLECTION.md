@@ -9,19 +9,23 @@ This branch targets 0.2.0. The Windows builder produces one standalone Win32 gam
 | `sml2` | Super Mario Land 2 USA/Europe v1.0 | DMG, MBC1 | `sml2.sav` |
 | `sml2dx` | Super Mario Land 2 DX 1.8.1 USA/Europe | CGB, MBC5 | `sml2dx.sav` |
 
+To import a private ZIP or folder without renaming files manually, run `python importar_roms.py "path/to/inputs.zip"` first. Only supported hashes are copied into the ignored local input directory.
+
 Open **Abrir compilador.cmd** and choose one edition or **Coleccion completa (4 ediciones)**. The builder validates every selected input before compiling. See the [input names and hashes](roms/README.md). From the command line, `python compilar.py --game all --jobs 2` builds all four. The default and `--game both` build the two Land 1 editions.
 
 Open **salida/Coleccion.exe** to play. It enables the editions present alongside it, starts the chosen game with that directory as its working directory, then exits. You can move the folder to another PC. Keep the save files there when moving an existing collection. To build just the menu, use `python compilar.py --game selector`.
 
 ## Verification
 
-The Linux headless replay uses the same CPU dispatch, PPU and APU as the Land 2 Win32 builds. It compares the video and audio hashes across every frame and the complete 8 KiB SRAM against an interpreter run. It checks the title, file selection, map and first level, then reopens the save in a fresh process and repeats the input. Each edition runs 1,500 frames per pass. The two Land 1 editions retain their existing replays.
+The Linux headless replay uses the same CPU dispatch, PPU and APU as the Land 2 Win32 builds. It compares cumulative video and audio hashes after each frame and the complete 8 KiB SRAM after each pass against an interpreter run. Each game and execution mode uses an isolated save directory, and the runner reports the first divergent frame. It checks the title, file selection, map and first level, then reopens the save in a fresh process and repeats the input. Each edition runs 1,500 frames per pass. The two Land 1 editions retain their existing replays.
 
 After preparing the private inputs locally, run:
 
 ```sh
 python preparar_roms.py --game all
 python stability/probar-coleccion.py
+# Or test one Land 2 edition only:
+python stability/probar-coleccion.py --game sml2dx
 python stability/probar-hibrido.py
 ```
 

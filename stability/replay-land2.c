@@ -41,6 +41,7 @@ int main(int argc, char **argv) {
         }
         for (unsigned i = 0; i < AUDIO_FRAMES_MAX*2; ++i)
             sound = (sound ^ (uint16_t)audio[i]) * 16777619u;
+        printf("%08x %08x\n", video, sound);
         if (!resume) {
             uint8_t mode = game_test_peek(0xff9b);
             if (frame == 119) assert(mode == 0x01); /* title */
@@ -53,7 +54,6 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[2], "wb");
     assert(f && fwrite(save, 1, sizeof save, f) == sizeof save);
     assert(fclose(f) == 0);
-    printf("%08x %08x\n", video, sound);
     game_stop();
     return 0;
 }
