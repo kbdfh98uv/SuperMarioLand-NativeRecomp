@@ -9,11 +9,12 @@ if __name__=='__main__':
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida')
     p.add_argument('--lto',action='store_true',help='Experimental Win32 link-time optimization')
+    p.add_argument('--small-aot',action='store_true',help='Optional lower-memory Land 2 native-handler profile')
     a=p.parse_args()
     try:
         if a.game != 'selector':
             subprocess.run([sys.executable,str(ROOT/'preparar_roms.py'),'--game',a.game],check=True)
-        subprocess.run([sys.executable,str(ROOT/'win95/build.py'),'--game',a.game,'--jobs',str(a.jobs),'--out-dir',str(a.out_dir.resolve()),*(['--lto'] if a.lto else [])],check=True)
+        subprocess.run([sys.executable,str(ROOT/'win95/build.py'),'--game',a.game,'--jobs',str(a.jobs),'--out-dir',str(a.out_dir.resolve()),*(['--lto'] if a.lto else []),*(['--small-aot'] if a.small_aot else [])],check=True)
         if a.game != 'selector':
             subprocess.run([sys.executable,str(ROOT/'win95/build.py'),'--game','selector','--out-dir',str(a.out_dir.resolve())],check=True)
     except subprocess.CalledProcessError as e: sys.exit(e.returncode)

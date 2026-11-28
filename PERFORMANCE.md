@@ -82,3 +82,33 @@ All variants preserve DMA checks and mapper/I/O fallback. This is not a verdict 
 CRT: word-at-a-time copy/fill/compare using packed may_alias 32-bit words, retaining exact byte order and tail handling. Native x86-64 microbenchmark (GCC -O2 -fno-builtin, single run) for 160-byte blocks: copy 0.023191 -> 0.004348 s, fill 0.009676 -> 0.003148 s, compare 0.019518 -> 0.006359 s. Four-byte fill was slightly slower (0.057854 -> 0.059927 s); larger block savings are substantial in this isolated test. No claim of actual Windows CPU reduction. CI exercises all 0..256 lengths and source/destination alignment offsets 0..7, canaries, and comparison ordering.
 
 Muted audio: NULL output skips mixing but retains every frequency, duty, envelope, sweep, length, wave and LFSR update. The original callback and new normal/muted callback matched entire APU state and resumed samples in 4,000 randomized register-write frames plus periodic resume frames. Seven 10,000-frame APU-only samples: median audible 0.047085 s, muted 0.034715 s (26.3% lower APU CPU time). Frontends request NULL only when output is disabled/unavailable; normal replay remains hashed. Physical audio hardware and actual i486 performance remain unverified.
+
+## Phase 4 — generated-code and memory-footprint experiments
+
+Baseline 03447ea. All variants matched 3,000 video/audio hash lines and SRAM per edition in separate validation. Seven rotating hash-free CPU-time repetitions, GCC -O2 Linux x86-64 Xeon. Results vary between batches, so compare only within a batch.
+
+| Experiment | Land 2 baseline → variant (s) | Land 2 DX baseline → variant (s) | Decision |
+|---|---|---|---|
+| Inline 13 ALU helpers into generated handlers | 0.243651 → 0.251834 | 0.412589 → 0.418413 | not retained; larger code, no benefit |
+| Specialize LDH and absolute LD8 for HRAM | 0.243651 → 0.249108 | 0.412589 → 0.415949 | not retained |
+| Split AOT ROM/RAM guards and decode | 0.243651 → 0.250269 | 0.412589 → 0.413067 | not retained |
+| Event-free tick path (preserve all counters) | 0.263596 → 0.261840 | 0.406595 → 0.424446 | not retained; DX regresses |
+| Small native-handler profile | 0.247670 → 0.245442 | 0.416430 → 0.423316 | optional; major size savings, no established speed gain |
+
+The event-free tick prototype independently matched 200,000 randomized DMG/CGB ticks against the old routine, comparing CPU/PPU/APU, DMA/RTC/timer, IRQ registers and all memory. That is a narrower experiment than a cached deadline scheduler; it does not justify changing production timing or implementing block aggregation without further tests.
+
+### Small Land 2 profile (optional)
+
+The generated source retains the normal exhaustive per-offset table by default. With SML_AOT_SMALL it instead decodes immutable ROM operands at dispatch time into the same generated native handlers. It retains HALT-bug, DMA, bank mode, cross-bank operand and RAM-site guards. This is a size-oriented opcode/operand dispatch, not the same degree of predecoding as normal AOT. Only Land 2/2 DX are affected. No commercial data is tracked.
+
+| Edition | Normal headless ELF bytes | Small prototype bytes | Median peak RSS normal → small (KiB; 5 new-save runs) |
+|---|---:|---:|---:|
+| Land 2 | 1,734,384 | 603,936 | 1,792 → 1,132 |
+| Land 2 DX | 3,311,344 | 1,128,224 | 2,488 → 1,556 |
+
+These are measured prototype Linux headless sizes/RSS, not the native graphical process or Win95 hardware. DX CPU time rose about 1.65% in this sample; keep the standard profile as the default. Build locally after private input validation:
+```sh
+python compilar.py --game all --small-aot --out-dir salida-small
+python3 linux/build.py --game all --small-aot --out-dir salida-linux-small
+python3 stability/benchmark-lto.py --game both --small-aot --runs 7
+```

@@ -18,7 +18,7 @@ NAMES = {'mono': 'SuperMarioLand', 'dx': 'SuperMarioLandDX',
 def run(args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
-def build(game, out, jobs, no_audio=False, lto=False):
+def build(game, out, jobs, no_audio=False, lto=False, small_aot=False):
     cc = os.environ.get('CC', 'cc')
     r = ROOT/'recomp'
     project = r/'supermarioland-recomp-main'
@@ -36,7 +36,9 @@ def build(game, out, jobs, no_audio=False, lto=False):
     if lto: flags += ['-flto']
     if no_audio: flags += ['-DSML_NO_AUDIO']
     if game in ('mono','sml2'): flags += ['-DSML_MONO','-DGB_INDEXED_DMG']
-    if game in ('sml2','sml2dx'): flags += ['-DSML2']
+    if game in ('sml2','sml2dx'):
+        flags += ['-DSML2']
+        if small_aot: flags += ['-DSML_AOT_SMALL']
     else: flags += ['-DGB_RECOMPILED_DISPATCH']
     files = [g/'rom_rom.c',r/'game.c',r/'frame-audio.c',r/'pcm.c',ROOT/'linux/frontend.c',
              vendor/'minigb_apu.c',*(rt/'src'/p for p in ('gbrt.c','ppu.c','hwtrace.c','interpreter.c')),aot]
@@ -68,6 +70,7 @@ def main():
     p.add_argument('--game',choices=[*NAMES,'all','both','selector'],default='all')
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida-linux')
+    p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile for Land 2 editions')
     p.add_argument('--lto',action='store_true',help='Experimental link-time optimization')
     p.add_argument('--no-audio',action='store_true',help='Build silent frontend without ALSA development files')
     p.add_argument('--generated',action='store_true',help='Use existing generated inputs (CI/internal)')
@@ -78,7 +81,7 @@ def main():
         return
     if not a.generated: run([sys.executable,ROOT/'preparar_roms.py','--game',a.game])
     for game in (tuple(NAMES) if a.game=='all' else ('mono','dx') if a.game=='both' else (a.game,)):
-        build(game,out,a.jobs,a.no_audio,a.lto)
+        build(game,out,a.jobs,a.no_audio,a.lto,a.small_aot)
     build_selector(out)
 if __name__=='__main__':
     main()
