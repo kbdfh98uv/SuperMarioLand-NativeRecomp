@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#ifdef SML_CALLGRIND
+#include <valgrind/callgrind.h>
+#endif
+#ifndef SML_REPLAY_FRAMES
+#define SML_REPLAY_FRAMES 1500
+#endif
 
 extern uint8_t game_test_peek(uint16_t);
 static uint8_t save[GAME_SAVE_SIZE], check[GAME_SAVE_SIZE];
@@ -38,7 +44,10 @@ int main(int argc, char **argv) {
     uint32_t video = 2166136261u, sound = 2166136261u;
     int16_t audio[AUDIO_FRAMES_MAX*2];
     clock_t start = timing ? clock() : 0;
-    for (unsigned frame = 0; frame < 1500; ++frame) {
+#ifdef SML_CALLGRIND
+    if (timing) { CALLGRIND_START_INSTRUMENTATION; CALLGRIND_ZERO_STATS; }
+#endif
+    for (unsigned frame = 0; frame < SML_REPLAY_FRAMES; ++frame) {
         bool quiet = (mute_reference || mute_check) && (frame % 120 < 90);
         assert(game_frame(input(frame), (mute_check && quiet) || mute_timing ? NULL : audio));
         if (!timing) {
@@ -53,6 +62,7 @@ int main(int argc, char **argv) {
             sound = (sound ^ (uint16_t)audio[i]) * 16777619u;
         printf("%08x %08x\n", video, sound);
         }
+#ifndef SML_SYNTHETIC_REPLAY
         if (!resume) {
             uint8_t mode = game_test_peek(0xff9b);
             if (frame == 119) assert(mode == 0x01); /* title */
@@ -60,7 +70,11 @@ int main(int argc, char **argv) {
             if (frame == 419) assert(mode == 0x0c); /* map */
             if (frame == 659) assert(mode == 0x04); /* playable level */
         }
+#endif
     }
+#ifdef SML_CALLGRIND
+    if (timing) { CALLGRIND_DUMP_STATS; CALLGRIND_STOP_INSTRUMENTATION; }
+#endif
     if (timing) printf("cpu_seconds=%.6f\n", (double)(clock()-start)/CLOCKS_PER_SEC);
     game_export_save(save);
     FILE *f = fopen(argv[2], "wb");

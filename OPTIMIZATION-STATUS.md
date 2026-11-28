@@ -135,3 +135,14 @@ PR #10 preserves the exact previous normal generated bodies; its synthetic Linux
 3. Physical i486/Win95 execution and performance, actual Win32 display/audio/input tests, Linux ALSA audio and full playthroughs of all four games remain unverified. No 32-bit Linux development runtime or Wine in this host. Final release certification requires those checks on the intended devices. Cross-link and metadata checks alone are insufficient. Source builds are ready for further validation, not a certified final release.
 
 CI evidence: PR #9 46190951659; fixed main 46191632414; PR #10 46191952229 — all successful Linux and Windows. Check the latest main workflow before resuming.
+
+
+## Second external audit (2026-11-28): measurement correction
+
+The external audit highlights that x86-64 host CPU-time rejections do not establish the behavior of i486 cdecl builds. Reopen ABI-sensitive experiments after measuring dynamic host instructions in an actual ELF32 i386 executable compiled with -march=i486. Count Ir in the frame region with Callgrind, excluding hash calculation, process startup and save I/O. This remains a proxy, not CPU cycles, cache costs, or physical Windows performance.
+
+New benchmark: stability/benchmark-ir32.py. CI uses disposable synthetic cartridges with ALU, WRAM and HRAM traffic, 60 new + 60 resumed frames, all profile hashes/SRAM checked separately. Local real-input mode uses the existing private Land 2 generated sources and 1500+1500 frames, without uploading them. Example: python3 stability/benchmark-ir32.py --game sml2; add --runtime-variant /tmp/candidate.c to compare another runtime. Requires GCC multilib, Valgrind and 32-bit loader debug symbols. Synthetic findings must not be presented as game measurements.
+
+GDI benchmark now uses 600 frames per sample, high-resolution monotonic elapsed time (QPC on Windows), plus separate process CPU-time samples. The previous single 15.6 ms CPU-timer step is insufficient evidence of a reliable speedup. Pixel-equivalence and removed margin work remain valid; no production rendering changes in this phase.
+
+Next: verify this measurement infrastructure in CI, run actual private inputs when a 32-bit environment is available, reconsider ALU/LDH/io-pointer caching and the tick fast path by instruction count before a general deadline scheduler. Benchmark sprite-dense Land 1 DX scenes separately. Physical target-device measurement and integer scaling remain open. No new performance claims before data.

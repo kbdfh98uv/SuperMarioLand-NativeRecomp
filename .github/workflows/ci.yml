@@ -172,3 +172,17 @@ jobs:
       - name: Build and exercise the standalone Win32 selector
         shell: powershell
         run: ./stability/test-selector.ps1
+
+  instructions32:
+    name: Dynamic instruction counts (i486 ELF32 synthetic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 32-bit compiler and Callgrind
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib libc6-dbg:i386 valgrind
+      - name: Compare normal, LTO and small AOT instruction counts
+        run: python3 stability/benchmark-ir32.py --synthetic
