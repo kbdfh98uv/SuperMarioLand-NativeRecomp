@@ -18,7 +18,7 @@ NAMES = {'mono': 'SuperMarioLand', 'dx': 'SuperMarioLandDX',
 def run(args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
-def build(game, out, jobs, no_audio=False):
+def build(game, out, jobs, no_audio=False, lto=False):
     cc = os.environ.get('CC', 'cc')
     r = ROOT/'recomp'
     project = r/'supermarioland-recomp-main'
@@ -33,6 +33,7 @@ def build(game, out, jobs, no_audio=False):
     flags = [cc, '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections',
              '-DAUDIO_SAMPLE_RATE=22050', '-DMINIGB_APU_AUDIO_FORMAT_S16SYS',
              *['-I'+str(p) for p in (r,rt/'include',g,vendor,ROOT/'win95')], *pc('--cflags')]
+    if lto: flags += ['-flto']
     if no_audio: flags += ['-DSML_NO_AUDIO']
     if game in ('mono','sml2'): flags += ['-DSML_MONO','-DGB_INDEXED_DMG']
     if game in ('sml2','sml2dx'): flags += ['-DSML2']
@@ -50,7 +51,7 @@ def build(game, out, jobs, no_audio=False):
             return obj
         with ThreadPoolExecutor(max_workers=jobs) as pool: objects=list(pool.map(compile_file,enumerate(files)))
         exe=tmp/NAMES[game]
-        run([cc,*objects,'-Wl,--gc-sections',*pc('--libs'),'-o',exe])
+        run([cc,*(['-flto'] if lto else []),*objects,'-Wl,--gc-sections',*pc('--libs'),'-o',exe])
         os.replace(exe,out/NAMES[game])
     print(out/NAMES[game],flush=True)
 
@@ -67,6 +68,7 @@ def main():
     p.add_argument('--game',choices=[*NAMES,'all','both','selector'],default='all')
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida-linux')
+    p.add_argument('--lto',action='store_true',help='Experimental link-time optimization')
     p.add_argument('--no-audio',action='store_true',help='Build silent frontend without ALSA development files')
     p.add_argument('--generated',action='store_true',help='Use existing generated inputs (CI/internal)')
     a=p.parse_args()
@@ -76,7 +78,7 @@ def main():
         return
     if not a.generated: run([sys.executable,ROOT/'preparar_roms.py','--game',a.game])
     for game in (tuple(NAMES) if a.game=='all' else ('mono','dx') if a.game=='both' else (a.game,)):
-        build(game,out,a.jobs,a.no_audio)
+        build(game,out,a.jobs,a.no_audio,a.lto)
     build_selector(out)
 if __name__=='__main__':
     main()

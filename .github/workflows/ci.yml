@@ -85,6 +85,8 @@ jobs:
         run: |
           cp -r /tmp/sml-land1-synthetic/recomp /tmp/sml-land1-synthetic/aot .
           CXX=g++ python3 stability/test-linux.py
+      - name: Build and run experimental Linux LTO frontends
+        run: CXX=g++ python3 stability/test-linux.py --lto
       - name: Check that no private game inputs are tracked
         run: |
           python3 - <<'PY'
@@ -125,6 +127,13 @@ jobs:
           $env:LLD_LINK = (Get-Command lld-link.exe).Source
           python stability/test-win32-build.py
           if ($LASTEXITCODE) { throw 'Synthetic Win32 build failed' }
+      - name: Build and launch experimental Win32 LTO Land 2 frontends
+        shell: powershell
+        run: |
+          $env:CLANG = (Get-Command clang.exe).Source
+          $env:LLD_LINK = (Get-Command lld-link.exe).Source
+          python stability/test-win32-build.py --lto
+          if ($LASTEXITCODE) { throw 'Synthetic Win32 LTO build failed' }
       - uses: actions/download-artifact@v4
         with:
           name: land1-synthetic-build-inputs

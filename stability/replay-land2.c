@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 extern uint8_t game_test_peek(uint16_t);
 static uint8_t save[GAME_SAVE_SIZE], check[GAME_SAVE_SIZE];
@@ -15,7 +16,8 @@ static uint8_t input(unsigned frame) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 3);
+    assert(argc == 3 || (argc == 4 && strcmp(argv[3], "--timing") == 0));
+    bool timing = argc == 4;
     int resume = strcmp(argv[1], "resume") == 0;
     if (resume) {
         FILE *f = fopen(argv[2], "rb");
@@ -30,8 +32,10 @@ int main(int argc, char **argv) {
     }
     uint32_t video = 2166136261u, sound = 2166136261u;
     int16_t audio[AUDIO_FRAMES_MAX*2];
+    clock_t start = timing ? clock() : 0;
     for (unsigned frame = 0; frame < 1500; ++frame) {
         assert(game_frame(input(frame), audio));
+        if (!timing) {
         for (int i = 0; i < GAME_WIDTH*GAME_HEIGHT; ++i) {
 #ifdef SML_MONO
             video = (video ^ game_shades[i]) * 16777619u;
@@ -42,6 +46,7 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < AUDIO_FRAMES_MAX*2; ++i)
             sound = (sound ^ (uint16_t)audio[i]) * 16777619u;
         printf("%08x %08x\n", video, sound);
+        }
         if (!resume) {
             uint8_t mode = game_test_peek(0xff9b);
             if (frame == 119) assert(mode == 0x01); /* title */
@@ -50,6 +55,7 @@ int main(int argc, char **argv) {
             if (frame == 659) assert(mode == 0x04); /* playable level */
         }
     }
+    if (timing) printf("cpu_seconds=%.6f\n", (double)(clock()-start)/CLOCKS_PER_SEC);
     game_export_save(save);
     FILE *f = fopen(argv[2], "wb");
     assert(f && fwrite(save, 1, sizeof save, f) == sizeof save);

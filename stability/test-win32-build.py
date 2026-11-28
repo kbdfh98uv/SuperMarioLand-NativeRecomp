@@ -81,6 +81,7 @@ def run(args, cwd):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--land1', action='store_true', help='Build both Land 1 targets on a Linux host with Clang/LLD')
 parser.add_argument('--generate-only', type=Path, help='Export only synthetic Land 1 generated files for a Windows CI build')
+parser.add_argument('--lto',action='store_true',help='Use experimental LTO build')
 args = parser.parse_args()
 if args.generate_only and not args.land1: parser.error('--generate-only requires --land1')
 if args.land1 and os.name == 'nt': parser.error('--land1 is a Linux host check')
@@ -133,7 +134,7 @@ for game,size,h in [('mono',65536,(0,1,1,0)),('dx',262144,(0xc0,0x1b,3,2))]:
         sys.exit(0)
     out = root/'out'
     for game in games:
-        run([sys.executable, 'win95/build.py', '--game', game, '--jobs', '2', '--out-dir', out], root)
+        run([sys.executable, 'win95/build.py', '--game', game, '--jobs', '2', '--out-dir', out,*(['--lto'] if args.lto else [])], root)
     exes = list(out.glob('*.exe'))
     assert len(exes) == 2
     for exe in exes:
