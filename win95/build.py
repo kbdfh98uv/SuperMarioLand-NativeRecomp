@@ -9,14 +9,15 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--game',choices=[*editions,'both','all','selector'],default='both')
 p.add_argument('--jobs',type=int,choices=range(1,5),default=4,help='Parallel compiler processes (1-4)')
 p.add_argument('--out-dir',type=Path,default=root,help='Directory for finished executables')
+p.add_argument('--lto',action='store_true',help='Experimental link-time optimization; keep default build unchanged')
 a=p.parse_args()
 a.out_dir=a.out_dir.resolve();a.out_dir.mkdir(parents=True,exist_ok=True)
 if a.game in ('both','all'):
  for game in (tuple(editions) if a.game=='all' else ('mono','dx')):
-  sp.run([sys.executable, __file__, '--game', game, '--jobs', str(a.jobs), '--out-dir', str(a.out_dir)],check=True)
+  sp.run([sys.executable, __file__, '--game', game, '--jobs', str(a.jobs), '--out-dir', str(a.out_dir), *(['--lto'] if a.lto else [])],check=True)
  raise SystemExit(0)
 mono=a.game in ('mono','sml2')
-w=root/'win95';out=w/('obj_'+a.game+'_aot');out.mkdir(exist_ok=True)
+w=root/'win95';out=w/('obj_'+a.game+'_aot'+('_lto' if a.lto else ''));out.mkdir(exist_ok=True)
 clang=os.environ.get('CLANG','clang');link=os.environ.get('LLD_LINK','lld-link')
 imports=collections.defaultdict(list);decl=[]
 for line in (w/'apis.txt').read_text().splitlines():
@@ -29,7 +30,9 @@ for dll,names in imports.items():
 flags=['-target','i686-w64-windows-gnu','-march=i486','-mno-sse','-mno-sse2','-ffreestanding','-fno-stack-protector','-mno-stack-arg-probe','-fno-builtin','-ffunction-sections','-fdata-sections','-std=gnu11',f'-I{out}',f'-I{w}/include']
 def compile(f,extra=(),suffix=''):
  o=out/(f.stem+suffix+'.obj');print('Compiling',f.name,suffix,flush=True)
- sp.run([clang,*flags,*extra,'-Os' if f.name=='rom.c' else '-O2','-c',str(f),'-o',str(o)],check=True);return str(o)
+ # Keep the freestanding CRT native so backend-generated helpers remain available.
+ lto=['-flto'] if a.lto and f.name!='crt.c' else []
+ sp.run([clang,*flags,*extra,*lto,'-Os' if f.name=='rom.c' else '-O2','-c',str(f),'-o',str(o)],check=True);return str(o)
 if a.game=='selector':
  header=out/'ediciones.h'
  rows=[f'    {{{json.dumps(ed["label"])}, {json.dumps(ed["exe"])}}},' for ed in editions.values()]
