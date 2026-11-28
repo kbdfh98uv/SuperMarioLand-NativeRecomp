@@ -81,71 +81,80 @@ def main():
     for i in range(0,len(lookup),24):
         table.append(','.join(str(remap[j]) for j in lookup[i:i+24])+',')
     table.append('};')
-    compact = game in ('sml2', 'sml2dx')
-    # Specialize CB bit operations, but share the native lowering for opcodes
-    # differing only in their immediate operand. Land 2 has >21k such tuples.
-    def handler(data):
-        return (data[0], data[1] if data[0] == 0xcb else 0)
-    if compact:
-        table.insert(0, '#ifndef SML_AOT_SMALL')
-        handlers = sorted({handler(data) for data in ordered})
-        number = {h: i for i, h in enumerate(handlers, 1)}
-        table.append('static const struct { uint16_t handler, operand; } decoded[] = {{0,0},')
-        for data in ordered:
-            table.append(f'{{{number[handler(data)]},{int.from_bytes(data[1:], "little")}}},')
-        table.append('};')
-        # Optional size-oriented profile: reuse compiled handlers but read
-        # operand bytes directly from immutable ROM, avoiding per-offset tables.
-        table.append('#else')
-        for name, values in (
-            ('opcode_handler', [number.get((op, 0), 0) for op in range(256)]),
-            ('cb_handler', [number.get((0xcb, op), 0) for op in range(256)]),
-            ('operand_size', sizes),
-        ):
-            dtype = 'uint8_t' if name == 'operand_size' else 'uint16_t'
-            table.append(f'static const {dtype} {name}[256] = {{'+','.join(map(str, values))+'};')
-        table.append('#endif')
-    def emit_instr(data, operand=None):
-        op=data[0];b=data[1] if len(data)>1 else 0;c=data[2] if len(data)>2 else 0
-        imm16 = operand or f'0x{b+c*256:04x}u'
-        imm8 = operand or f'0x{b:02x}u'
-        code=ops[op].replace('READ16(ctx)',f'(ctx->pc += 2, {imm16})').replace('READ8(ctx)',f'(ctx->pc++, {imm8})')
-        return f'{{ const uint8_t opcode=0x{op:02x}; uint8_t cycles=OPCODE_CYCLES[0x{op:02x}], extra_cycles=0; ctx->pc++; do {{ {code} }} while(0); gb_tick(ctx, cycles+extra_cycles); }}'
-    out=['/* Generated AOT: exhaustive within-bank ROM offsets + guarded RAM sites. */',f'/* ROM SHA256: {digest} */','#include "gbrt.h"','#include "gbrt_debug.h"','#include <stdlib.h>',f'#define RAM_KEY_BASE 0x{RAM_KEY_BASE:x}u',helpers,*table,
-         '#ifdef GB_AOT_STRICT','extern void gb_aot_missing(GBContext*,uint16_t);','#else','static void gb_aot_missing(GBContext* ctx,uint16_t addr){gb_interpret(ctx,addr);}','#endif',
-         '#ifdef GB_AOT_COUNT','unsigned long long gb_aot_hits,gb_aot_misses;','#define HIT() (++gb_aot_hits)','#define MISS() (++gb_aot_misses)','#else','#define HIT() ((void)0)','#define MISS() ((void)0)','#endif',
-         'void gb_aot_execute(GBContext* ctx,uint16_t addr){','ctx->pc=addr; gbrt_log_trace(ctx,addr<0x4000?0:ctx->rom_bank,addr);','while(!ctx->stopped){','uint16_t pc=ctx->pc;','if(ctx->halt_bug)goto missing;','/* Bus restrictions and bank mapping must not be bypassed by AOT. */','if(pc<0x8000 && ctx->dma.active)goto missing;','if(pc<0x4000 && ctx->mbc_type>=1 && ctx->mbc_type<=3 && ctx->mbc_mode==1 && ctx->rom_bank_upper)goto missing;','if(pc>=0xe000 && pc<0xfe00){pc-=0x2000;ctx->pc=pc;}','/* Preserve the DMG legacy DMA shortcut, not used by DX. */','#ifndef SML2','if(ctx->model==GB_MODEL_DMG && pc>=0xff80 && pc<=0xfffe && gb_read8(ctx,pc)==0xe0 && gb_read8(ctx,pc+1)==0x46){HIT();gb_write8(ctx,0xff46,ctx->a);gb_ret(ctx);return;}','#endif','uint32_t key=pc<0x4000?pc:pc<0x8000?(uint32_t)ctx->rom_bank*0x4000+(pc&0x3fff):RAM_KEY_BASE+pc;','if(pc<0x8000){if(key>=sizeof(rom_dispatch)/sizeof(rom_dispatch[0]))goto missing;key=rom_dispatch[key];if(!key)goto missing;}','switch(key){']
-    if compact:
-        normal_lookup = out[-2]
-        out[-2:-1] = [
-            '#ifdef SML_AOT_SMALL',
-            'uint16_t operand=0;',
-            'if(pc<0x8000){',
-            f'if(key>={len(rom)}u||key>=ctx->rom_size)goto missing;',
-            'unsigned op=ctx->rom[key], size=operand_size[op];',
-            'if((key&0x3fff)+size>0x4000||size>ctx->rom_size-key)goto missing;',
-            'if(size>1)operand=ctx->rom[key+1];',
-            'if(size>2)operand|=(uint16_t)ctx->rom[key+2]<<8;',
-            'key=op==0xcb?cb_handler[operand]:opcode_handler[op];',
-            'if(!key)goto missing;',
-            '}',
-            '#else',
-            normal_lookup,
-            'uint16_t operand=0; if(pc<0x8000){operand=decoded[key].operand;key=decoded[key].handler;}',
-            '#endif',
-        ]
-        for i,(op,cb) in enumerate(handlers,1):
-            data = (op,cb) if op==0xcb else (op,)
-            out.append(f'case {i}: HIT();'+emit_instr(data, None if op==0xcb else 'operand')+'break;')
+    def emit_dispatch(compact):
+        table = base_table.copy()
+        # Specialize CB bit operations, but share the native lowering for opcodes
+        # differing only in their immediate operand. Land 2 has >21k such tuples.
+        def handler(data):
+            return (data[0], data[1] if data[0] == 0xcb else 0)
+        if compact:
+            table.insert(0, '#ifndef SML_AOT_SMALL')
+            handlers = sorted({handler(data) for data in ordered})
+            number = {h: i for i, h in enumerate(handlers, 1)}
+            table.append('static const struct { uint16_t handler, operand; } decoded[] = {{0,0},')
+            for data in ordered:
+                table.append(f'{{{number[handler(data)]},{int.from_bytes(data[1:], "little")}}},')
+            table.append('};')
+            # Optional size-oriented profile: reuse compiled handlers but read
+            # operand bytes directly from immutable ROM, avoiding per-offset tables.
+            table.append('#else')
+            for name, values in (
+                ('opcode_handler', [number.get((op, 0), 0) for op in range(256)]),
+                ('cb_handler', [number.get((0xcb, op), 0) for op in range(256)]),
+                ('operand_size', sizes),
+            ):
+                dtype = 'uint8_t' if name == 'operand_size' else 'uint16_t'
+                table.append(f'static const {dtype} {name}[256] = {{'+','.join(map(str, values))+'};')
+            table.append('#endif')
+        def emit_instr(data, operand=None):
+            op=data[0];b=data[1] if len(data)>1 else 0;c=data[2] if len(data)>2 else 0
+            imm16 = operand or f'0x{b+c*256:04x}u'
+            imm8 = operand or f'0x{b:02x}u'
+            code=ops[op].replace('READ16(ctx)',f'(ctx->pc += 2, {imm16})').replace('READ8(ctx)',f'(ctx->pc++, {imm8})')
+            return f'{{ const uint8_t opcode=0x{op:02x}; uint8_t cycles=OPCODE_CYCLES[0x{op:02x}], extra_cycles=0; ctx->pc++; do {{ {code} }} while(0); gb_tick(ctx, cycles+extra_cycles); }}'
+        out=['/* Generated AOT: exhaustive within-bank ROM offsets + guarded RAM sites. */',f'/* ROM SHA256: {digest} */','#include "gbrt.h"','#include "gbrt_debug.h"','#include <stdlib.h>',f'#define RAM_KEY_BASE 0x{RAM_KEY_BASE:x}u',helpers,*table,
+             '#ifdef GB_AOT_STRICT','extern void gb_aot_missing(GBContext*,uint16_t);','#else','static void gb_aot_missing(GBContext* ctx,uint16_t addr){gb_interpret(ctx,addr);}','#endif',
+             '#ifdef GB_AOT_COUNT','unsigned long long gb_aot_hits,gb_aot_misses;','#define HIT() (++gb_aot_hits)','#define MISS() (++gb_aot_misses)','#else','#define HIT() ((void)0)','#define MISS() ((void)0)','#endif',
+             'void gb_aot_execute(GBContext* ctx,uint16_t addr){','ctx->pc=addr; gbrt_log_trace(ctx,addr<0x4000?0:ctx->rom_bank,addr);','while(!ctx->stopped){','uint16_t pc=ctx->pc;','if(ctx->halt_bug)goto missing;','/* Bus restrictions and bank mapping must not be bypassed by AOT. */','if(pc<0x8000 && ctx->dma.active)goto missing;','if(pc<0x4000 && ctx->mbc_type>=1 && ctx->mbc_type<=3 && ctx->mbc_mode==1 && ctx->rom_bank_upper)goto missing;','if(pc>=0xe000 && pc<0xfe00){pc-=0x2000;ctx->pc=pc;}','/* Preserve the DMG legacy DMA shortcut, not used by DX. */','#ifndef SML2','if(ctx->model==GB_MODEL_DMG && pc>=0xff80 && pc<=0xfffe && gb_read8(ctx,pc)==0xe0 && gb_read8(ctx,pc+1)==0x46){HIT();gb_write8(ctx,0xff46,ctx->a);gb_ret(ctx);return;}','#endif','uint32_t key=pc<0x4000?pc:pc<0x8000?(uint32_t)ctx->rom_bank*0x4000+(pc&0x3fff):RAM_KEY_BASE+pc;','if(pc<0x8000){if(key>=sizeof(rom_dispatch)/sizeof(rom_dispatch[0]))goto missing;key=rom_dispatch[key];if(!key)goto missing;}','switch(key){']
+        if compact:
+            normal_lookup = out[-2]
+            out[-2:-1] = [
+                '#ifdef SML_AOT_SMALL',
+                'uint16_t operand=0;',
+                'if(pc<0x8000){',
+                f'if(key>={len(rom)}u||key>=ctx->rom_size)goto missing;',
+                'unsigned op=ctx->rom[key], size=operand_size[op];',
+                'if((key&0x3fff)+size>0x4000||size>ctx->rom_size-key)goto missing;',
+                'if(size>1)operand=ctx->rom[key+1];',
+                'if(size>2)operand|=(uint16_t)ctx->rom[key+2]<<8;',
+                'key=op==0xcb?cb_handler[operand]:opcode_handler[op];',
+                'if(!key)goto missing;',
+                '}',
+                '#else',
+                normal_lookup,
+                'uint16_t operand=0; if(pc<0x8000){operand=decoded[key].operand;key=decoded[key].handler;}',
+                '#endif',
+            ]
+            for i,(op,cb) in enumerate(handlers,1):
+                data = (op,cb) if op==0xcb else (op,)
+                out.append(f'case {i}: HIT();'+emit_instr(data, None if op==0xcb else 'operand')+'break;')
+        else:
+            for i,data in enumerate(ordered,1):
+                out.append(f'case {i}: HIT();'+emit_instr(data)+'break;')
+        for key,variants in sorted(ram_sites.items()):
+            out.append(f'case 0x{key:x}:')
+            for data in sorted(variants):
+                guard=' && '.join(f'gb_read8(ctx,pc+{i})==0x{v:02x}' for i,v in enumerate(data))
+                out.append(f'if({guard}){{HIT();{emit_instr(data)}break;}}')
+            out.append('goto missing;')
+        out.extend(['default: goto missing;','}','}','return;','missing: MISS(); gb_aot_missing(ctx,ctx->pc);','}'])
+        return out
+    base_table = table
+    if game in ('sml2', 'sml2dx'):
+        out = emit_dispatch(True)
     else:
-        for i,data in enumerate(ordered,1):
-            out.append(f'case {i}: HIT();'+emit_instr(data)+'break;')
-    for key,variants in sorted(ram_sites.items()):
-        out.append(f'case 0x{key:x}:')
-        for data in sorted(variants):
-            guard=' && '.join(f'gb_read8(ctx,pc+{i})==0x{v:02x}' for i,v in enumerate(data))
-            out.append(f'if({guard}){{HIT();{emit_instr(data)}break;}}')
-        out.append('goto missing;')
-    out.extend(['default: goto missing;','}','}','return;','missing: MISS(); gb_aot_missing(ctx,ctx->pc);','}'])
+        # Keep exact existing specialized handler dispatch by default; opt-in
+        # builds reuse shared handlers, without touching recompiled rom.c.
+        out = ['#ifdef SML_AOT_SMALL', *emit_dispatch(True), '#else', *emit_dispatch(False), '#endif']
     Path(sys.argv[1]).write_text('\n'.join(out)+'\n');print(f'{profiled} profiled sites; {translated+len(ram_sites)} static addresses; {len(ordered)} unique ROM instruction bodies; {translated+sum(len(v) for v in ram_sites.values())} variants; {skipped} HALT-bug observations skipped; {rejected} invalid/cross-bank observations excluded')
 if __name__=='__main__':main()

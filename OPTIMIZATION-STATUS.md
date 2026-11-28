@@ -82,3 +82,15 @@ Bulk TIMA arithmetic candidate is preserved in stability/experiments/timer-bulk.
 
 
 Post-merge main run 46191256364 failed the Windows minimize smoke check after successful GDI pixel validation and DX launch. The paused/minimized message wait mask 0xbf omitted QS_SENDMESSAGE (0x40). Use QS_ALLINPUT (0xff), preserving non-busy waiting, and require a bounded synchronous WM_NULL round trip in both paused and minimized states. Minimize/restore via posted WM_SYSCOMMAND. Revised CI pending. This addresses a real responsiveness risk rather than suppressing the smoke test.
+
+
+## Phase 7 — small AOT fallback for Land 1 (candidate)
+
+The same optional profile is extended to Land 1, preserving the default specialized fallback and the original block-recompiled rom.c. Prototype changes only the fallback AOT source, with --small-aot; both variants pass all 26 real reference runs, and separate full SRAM comparison passes for every run. Clang 17, rom.c -Os, other host files -O2, seven alternating repetitions without frame hashing (mono: both 6000-frame gameplay patterns plus startup; DX: all twelve variant-zero level entrances). CPU time includes input replay and tiny checkpoint/report overhead.
+
+| Edition | Normal ELF bytes | Small ELF bytes | CPU s normal -> small |
+|---|---:|---:|---:|
+| Land 1 | 2109080 | 1814240 | .968 -> 1.013 |
+| Land 1 DX | 3986488 | 3212416 | 1.510 -> 1.589 |
+
+Size reductions 13.98% and 19.42%; measured slower by 4.65% and 5.23%, respectively, so keep default unchanged. New benchmark-land1-small.py validates checked-in hashes and full SRAM before timing. Exact generated wrapper and CI must be validated before integrating. No old-machine performance claim.
