@@ -99,7 +99,7 @@ The event-free tick prototype independently matched 200,000 randomized DMG/CGB t
 
 ### Small Land 2 profile (optional)
 
-The generated source retains the normal exhaustive per-offset table by default. With SML_AOT_SMALL it instead decodes immutable ROM operands at dispatch time into the same generated native handlers. It retains HALT-bug, DMA, bank mode, cross-bank operand and RAM-site guards. This is a size-oriented opcode/operand dispatch, not the same degree of predecoding as normal AOT. Only Land 2/2 DX are affected. No commercial data is tracked.
+The generated source retains the normal exhaustive per-offset table by default. With SML_AOT_SMALL it instead decodes immutable ROM operands at dispatch time into the same generated native handlers. It retains HALT-bug, DMA, bank mode, cross-bank operand and RAM-site guards. This is a size-oriented opcode/operand dispatch, not the same degree of predecoding as normal AOT. At this phase only Land 2/2 DX were affected; PR #10 subsequently extends the optional profile to both Land 1 editions. No commercial data is tracked.
 
 | Edition | Normal headless ELF bytes | Small prototype bytes | Median peak RSS normal → small (KiB; 5 new-save runs) |
 |---|---:|---:|---:|
@@ -115,4 +115,9 @@ python3 stability/benchmark-lto.py --game both --small-aot --runs 7
 
 ## Phase 5 — Win32 presentation candidate
 
-Routine drawn frames invalidate only the current game viewport. Full invalidation remains for resize, fullscreen, aspect changes and reset; WM_PAINT fills only intersections between dirty bounds and black margins and skips the image blit for margin-only damage. This preserves 10:9/stretch and nearest-neighbor output. At 1920x1080, the viewport is 1200x1080 and 777,600 surrounding pixels are no longer explicitly filled each ordinary frame (37.5% of the client pixel area). The dirty-region partition test checks exact coverage of arbitrary exposed rectangles. The Win32 smoke test adds resize, pause/resume and minimize/restore. The 1 ms timer request is balanced on pause/minimize transitions; game clock and sampling are unchanged. Actual DIB-backed memory DC benchmark in CI compares pixel-identical output and CPU time; it does not certify hardware GDI speed. Results pending.
+Routine drawn frames invalidate only the current game viewport. Full invalidation remains for resize, fullscreen, aspect changes and reset; WM_PAINT fills only intersections between dirty bounds and black margins and skips the image blit for margin-only damage. This preserves 10:9/stretch and nearest-neighbor output. At 1920x1080, the viewport is 1200x1080 and 777,600 surrounding pixels are no longer explicitly filled each ordinary frame (37.5% of the client pixel area). The dirty-region partition test checks exact coverage of arbitrary exposed rectangles. The Win32 smoke test adds resize, pause/resume and minimize/restore. The 1 ms timer request is balanced on pause/minimize transitions; game clock and sampling are unchanged. Actual DIB-backed memory DC benchmark in CI compares pixel-identical output and CPU time; it does not certify hardware GDI speed. Integrated via PR #8; follow-up selector cleanup and message-wait fixes passed CI. See the continuation checkpoint for measured results and limitations.
+
+
+## Phases 6–7 and current continuation checkpoint
+
+The packed-tile renderer (PR #9), compiler and bulk-TIMA comparisons, and optional Land 1 compact fallback (PR #10) are documented in [OPTIMIZATION-STATUS.md](OPTIMIZATION-STATUS.md), with exact measured medians, validation, native build sizes, and remaining release gates. The checkpoint supersedes the initial roadmap above. The final normal build remains speed-oriented; --small-aot is an opt-in footprint tradeoff for all four editions. No commercial data is tracked.

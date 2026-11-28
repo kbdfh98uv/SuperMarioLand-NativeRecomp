@@ -39,9 +39,9 @@ No rejected candidate is compiled in production. The event-free path retained pe
 
 Land 1 actual emitted C contains real ALU calls and grouped ticks. An initial conservative dead-flag candidate is to eliminate a register/immediate CP only when immediately followed by another register/immediate CP without a label, tick, memory read, call, or other statement. Both write all flags and neither reads old flags. Static scan found 22 emitted occurrences (mono) and 209 (DX). These are source-site counts, not measured execution counts. Prototype completed: remove only those adjacent direct CP calls from a temporary copy of generated rom.c, without moving ticks. All 26 reference cases passed. Seven-run medians mono .509 -> .502 s, DX 1.559 -> 1.629 s. ELF sizes mono 2,109,048 -> 2,109,056 bytes, DX 3,986,456 -> 3,982,368 bytes. Reject this narrow peephole: tiny size change, inconsistent speed, DX slower. No production codegen change; broader liveness remains open.
 
-Clang 17 host benchmark, changing only generated rom.c: monochrome -Os 0.467 s (ELF 2,109,048 bytes; object 3,520,736) vs -O2 0.512 s (ELF 2,260,600 bytes; object 5,644,456), seven runs, both legacy cases pass. Keep -Os as default. DX -Os 1.436 s (ELF 3,986,456 bytes; object 6,002,824) vs -O2 1.455 s (ELF 4,363,288 bytes; object 10,233,648), seven runs, 24 DX/held-out regressions pass under each flag. Both editions retain -Os: smaller code and no demonstrated benefit from -O2. Remaining flag liveness and -O3/target tuning are not yet certified.
+Clang 17 host benchmark, changing only generated rom.c: monochrome -Os 0.467 s (ELF 2,109,048 bytes; object 3,520,736) vs -O2 0.512 s (ELF 2,260,600 bytes; object 5,644,456), seven runs, both legacy cases pass. Keep -Os as default. DX -Os 1.436 s (ELF 3,986,456 bytes; object 6,002,824) vs -O2 1.455 s (ELF 4,363,288 bytes; object 10,233,648), seven runs, 24 DX/held-out regressions pass under each flag. Both editions retain -Os: smaller code and no demonstrated benefit from -O2. Broader flag liveness remains open. Later compiler experiments are recorded in phase 6 and the closing checkpoint.
 
-## Resume order / completion gate
+## Historical resume order / completion gate (superseded by closing checkpoint)
 
 1. GDI is integrated; Windows selector-test teardown race fixed at 56d130a. Main runs 46190341650 and 46190456500 passed. PR #8 run 46190027531 failed ONLY in selector test file removal after a successful child launch, not GDI. DIB-backed GDI median CPU time at 1080p: .109375 -> .093750 s on PR, .125000 -> .109375 s on main; 800x600 .031250 -> .031250 s in both. Equal pixels. This is a memory DC benchmark with coarse CPU timer, not physical old hardware.
 2. Evaluate broader codegen flag liveness and additional compiler options only if profile evidence justifies it; the conservative adjacent-CP and -Os/-O2 experiments are complete. Keep only demonstrated improvements. For broader flag liveness, preserve all flags across ticks, labels, calls, memory side effects and interrupt boundaries; no full pass implemented yet.
@@ -81,10 +81,10 @@ Hashes and SRAM match for all variants. Keep O2 default; O3 not consistently fas
 Bulk TIMA arithmetic candidate is preserved in stability/experiments/timer-bulk.py. It replaces repeated increments only after the first falling edge, preserving reload and interrupt semantics. 200,000 full-state differential ticks pass including 1..65535-cycle spans. Run without private inputs, or export experimental source with --export /tmp/timer-bulk.c and benchmark using stability/benchmark-engine.py --runtime-variant /tmp/timer-bulk.c. No production timer changes.
 
 
-Post-merge main run 46191256364 failed the Windows minimize smoke check after successful GDI pixel validation and DX launch. The paused/minimized message wait mask 0xbf omitted QS_SENDMESSAGE (0x40). Use QS_ALLINPUT (0xff), preserving non-busy waiting, and require a bounded synchronous WM_NULL round trip in both paused and minimized states. Minimize/restore via posted WM_SYSCOMMAND. Revised CI pending. This addresses a real responsiveness risk rather than suppressing the smoke test.
+Post-merge main run 46191256364 failed the Windows minimize smoke check after successful GDI pixel validation and DX launch. The paused/minimized message wait mask 0xbf omitted QS_SENDMESSAGE (0x40). Use QS_ALLINPUT (0xff), preserving non-busy waiting, and require a bounded synchronous WM_NULL round trip in both paused and minimized states. Minimize/restore via posted WM_SYSCOMMAND. Revised main CI 46191632414 passed both Linux and Windows. This addresses a real responsiveness risk rather than suppressing the smoke test.
 
 
-## Phase 7 — small AOT fallback for Land 1 (candidate)
+## Phase 7 — small AOT fallback for Land 1 (integrated PR #10)
 
 The same optional profile is extended to Land 1, preserving the default specialized fallback and the original block-recompiled rom.c. Prototype changes only the fallback AOT source, with --small-aot; both variants pass all 26 real reference runs, and separate full SRAM comparison passes for every run. Clang 17, rom.c -Os, other host files -O2, seven alternating repetitions without frame hashing (mono: both 6000-frame gameplay patterns plus startup; DX: all twelve variant-zero level entrances). CPU time includes input replay and tiny checkpoint/report overhead.
 
@@ -93,4 +93,45 @@ The same optional profile is extended to Land 1, preserving the default speciali
 | Land 1 | 2109080 | 1814240 | .968 -> 1.013 |
 | Land 1 DX | 3986488 | 3212416 | 1.510 -> 1.589 |
 
-Size reductions 13.98% and 19.42%; measured slower by 4.65% and 5.23%, respectively, so keep default unchanged. New benchmark-land1-small.py validates checked-in hashes and full SRAM before timing. Exact generated wrapper and CI must be validated before integrating. No old-machine performance claim.
+Size reductions 13.98% and 19.42%; measured slower by 4.65% and 5.23%, respectively, so keep default unchanged. New benchmark-land1-small.py validates checked-in hashes and full SRAM before timing. Exact generator wrapper reproduced both tested Land 1 bodies and byte-identical Land 2 output. Linux and Windows CI 46191952229 passed; merged as a489fab. No old-machine performance claim.
+
+## Closing checkpoint — integrated PRs #9 and #10
+
+### Retained optional footprint profile
+
+Real-input Win32 PE32 sizes, normal vs compact fallback, final PPU and message-wait changes:
+
+| Edition | Normal bytes | Compact bytes | Headless peak RSS normal -> compact (KiB) |
+|---|---:|---:|---:|
+| Land 1 | 2008064 | 1713664 | 2428 -> 2100 |
+| Land 1 DX | 3805696 | 3031552 | 3696 -> 3012 |
+
+RSS is the median of five alternating runs of one real reference pattern (mono) or variant-zero level-zero entrance (DX). These are not full frontend RSS or target-device measurements. Default build retains the faster specialized fallback. Compact is now supported by all four editions; Land 1 still uses its original block recompiler. Seven-run hash-free timing and all 26 reference checks per profile plus full SRAM are recorded above.
+
+### Further rejected experiments
+
+After the second PPU optimization, nine alternating real-input 3000-frame CPU-time runs with GCC on Linux x86-64: bulk TIMA normal -> candidate Land 2 .254308 -> .274344 s, DX .347215 -> .347009 s. All separate hashed replays and SRAM match. Reject arithmetic bulk increment in production: regression in DMG and no meaningful DX gain. The 200000-state differential harness is retained. This is not an implementation or a rejection of every possible cached-deadline scheduler.
+
+Clang 17 Win32 -mtune=pentium comparison for both Land 2 editions: identical executable bytes vs normal build. No default flag change. Host -O2/-O3/-Os measurements in phase 6; Land 1 -Os remains preferred for generated block code. No claim of i486 speed from either experiment.
+
+### Local build verification
+
+Real private inputs, normal profile, final PPU and message-wait source: all four Windows executables cross-linked using i486-targeted Clang/LLD 17; PE32 x86, OS/subsystem 4.0, imports only KERNEL32, USER32, GDI32 and WINMM. Selector only imports first three. Native Linux x86-64 builds used --no-audio; Xvfb smoke checks drew 120 of 120 requested frames in each edition and exited cleanly.
+
+| Edition | Win32 bytes | Linux silent ELF bytes |
+|---|---:|---:|
+| Land 1 | 2008064 | 2554504 |
+| Land 1 DX | 3805696 | 4239680 |
+| Land 2 | 1716224 | 1744176 |
+| Land 2 DX | 3289088 | 3317048 |
+| Selector | 5120 | 17472 |
+
+PR #10 preserves the exact previous normal generated bodies; its synthetic Linux/Windows CI passed, and the actual Land 1 compact fallback was cross-linked and validated headlessly as above. No private inputs, generated game data, or game-bearing executables uploaded. Use the builders locally with validated private inputs.
+
+### Next work / release gate
+
+1. Re-profile the current normal PPU engine before further optimization; only pursue additional memory, sprite or AOT alternatives if a measured hotspot warrants them. Existing page/cache/constant-address/sprite/ALU experiments are rejected, not active production code.
+2. General flag liveness and a cached-deadline scheduler have not been implemented. The narrow adjacent-CP and two tick candidates are rejected by measurements. Any new algorithm must prove all observable instruction boundaries, DMA and timer edge/reload behavior, speed transitions, interrupts and memory effects; compare full state before enabling it. Do not call these lines complete or claim speedup from discarded experiments.
+3. Physical i486/Win95 execution and performance, actual Win32 display/audio/input tests, Linux ALSA audio and full playthroughs of all four games remain unverified. No 32-bit Linux development runtime or Wine in this host. Final release certification requires those checks on the intended devices. Cross-link and metadata checks alone are insufficient. Source builds are ready for further validation, not a certified final release.
+
+CI evidence: PR #9 46190951659; fixed main 46191632414; PR #10 46191952229 — all successful Linux and Windows. Check the latest main workflow before resuming.
