@@ -31,4 +31,12 @@ with tempfile.TemporaryDirectory() as d:
         if game.startswith('SuperMarioLand2'):
             assert save.read_bytes()==data
             assert save.with_suffix('.sav.bak').read_bytes()==data
-        print(game, result.stdout.strip(),flush=True)
+        titles={'SuperMarioLand':'Super Mario Land Recomp','SuperMarioLandDX':'Super Mario Land DX Recomp','SuperMarioLand2':'Super Mario Land 2 Recomp','SuperMarioLand2DX':'Super Mario Land 2 DX Recomp'}
+        cfg=out/(titles[game]+'.cfg')
+        prefs=cfg.read_bytes()
+        assert len(prefs)==8 and prefs[:3]==bytes([83,77,1]) and prefs[3]&1
+        # A saved light-mode preference must survive a new process.
+        cfg.write_bytes(prefs[:3]+bytes([prefs[3]|2])+prefs[4:])
+        repeat=run('xvfb-run','-a',exe,'--mute','--frames','10',capture_output=True,text=True,timeout=30)
+        assert 'frames=10 drawn=5' in repeat.stdout,repeat.stdout
+        print(game, result.stdout.strip(),repeat.stdout.strip(),flush=True)

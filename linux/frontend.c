@@ -5,6 +5,7 @@
 #include <X11/keysym.h>
 #include <alsa/asoundlib.h>
 #include <sys/file.h>
+#include <linux/joystick.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -20,6 +21,7 @@
 #include "pcm.h"
 #include "presentation.h"
 #include "savefile.h"
+#include "options.h"
 
 static Display *display;
 static Window window;
@@ -27,7 +29,8 @@ static GC gc;
 static XImage *image;
 static Visual *visual;
 static int depth, width=320,height=288;
-static bool stretch,light,paused,muted,stats,hidden,dirty=true;
+static bool stretch,light,paused,muted,stats,hidden,dirty=true,focused,gamepad=true,full;
+static int windowed_width=320,windowed_height=288;
 static uint8_t keys;
 static bool held[256];
 static volatile sig_atomic_t stop;
@@ -39,6 +42,72 @@ static int64_t now(void){
  return (int64_t)t.tv_sec*1000000+t.tv_nsec/1000;
 }
 static void on_signal(int sig){(void)sig;stop=1;}
+#define OPTIONS_NAME SML_WINDOW_TITLE ".cfg"
+static void options_load(int screen){
+ uint8_t p[8];GameOptions o;
+ FILE *f=fopen(OPTIONS_NAME,"rb");
+ if(!f)return;
+ bool ok=fread(p,1,sizeof p,f)==sizeof p&&fgetc(f)==EOF;
+ fclose(f);
+ if(ok&&options_decode(&o,p,sizeof p)){
+  width=o.width;height=o.height;muted=o.muted;light=o.light;stretch=o.stretch;
+  if(width>DisplayWidth(display,screen)-48)width=320;
+  if(height>DisplayHeight(display,screen)-96)height=288;
+ }
+ windowed_width=width;windowed_height=height;
+}
+static void options_store(void){
+ uint8_t p[8];
+ options_encode(p,(GameOptions){windowed_width,windowed_height,muted,light,stretch});
+ int fd=open(OPTIONS_NAME ".tmp",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+ if(fd<0)return;
+ bool ok=write(fd,p,sizeof p)==sizeof p&&fsync(fd)==0;
+ if(close(fd))ok=false;
+ if(ok&&rename(OPTIONS_NAME ".tmp",OPTIONS_NAME)==0)return;
+ unlink(OPTIONS_NAME ".tmp");
+}
+static int joy=-1;
+static int64_t retry_joy;
+static int16_t axes[8];
+static bool pad_buttons[32];
+static void close_joy(void){
+ if(joy>=0)close(joy);
+ joy=-1;memset(axes,0,sizeof axes);memset(pad_buttons,0,sizeof pad_buttons);
+}
+static uint8_t joystick(int64_t t){
+ if(!gamepad)return 0;
+ if(joy<0){
+  if(t<retry_joy)return 0;
+  retry_joy=t+1000000;
+  const char *chosen=getenv("SML_JOYSTICK");
+  if(chosen&&*chosen)joy=open(chosen,O_RDONLY|O_NONBLOCK);
+  else for(int i=0;i<4&&joy<0;i++){
+   char path[32];snprintf(path,sizeof path,"/dev/input/js%d",i);
+   joy=open(path,O_RDONLY|O_NONBLOCK);
+  }
+  if(joy<0)return 0;
+ }
+ for(int i=0;i<128;i++){
+  struct js_event e;ssize_t n=read(joy,&e,sizeof e);
+  if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK))break;
+  if(n<0&&errno==EINTR)continue;
+  if(n!=sizeof e){close_joy();return 0;}
+  unsigned type=e.type&~JS_EVENT_INIT;
+  if(type==JS_EVENT_AXIS&&e.number<8)axes[e.number]=e.value;
+  if(type==JS_EVENT_BUTTON&&e.number<32)pad_buttons[e.number]=e.value!=0;
+ }
+ if(!focused)return 0;
+ uint8_t p=0;
+ if(axes[0]<-16384||axes[6]<-16384)p|=PAD_LEFT;
+ if(axes[0]>16384||axes[6]>16384)p|=PAD_RIGHT;
+ if(axes[1]<-16384||axes[7]<-16384)p|=PAD_UP;
+ if(axes[1]>16384||axes[7]>16384)p|=PAD_DOWN;
+ if(pad_buttons[0])p|=PAD_A;
+ if(pad_buttons[1])p|=PAD_B;
+ if(pad_buttons[2]||pad_buttons[6])p|=PAD_SELECT;
+ if(pad_buttons[3]||pad_buttons[7])p|=PAD_START;
+ return p;
+}
 static void audio_reset(void){if(pcm){snd_pcm_drop(pcm);snd_pcm_prepare(pcm);}remainder=0;}
 static void audio_open(void){
  if(muted)return;
@@ -196,8 +265,9 @@ static bool local_directory(void){
 }
 int main(int argc,char **argv){
  unsigned limit=0,frames=0,drawn=0,count=0,draw_count=0;
+ bool force_mute=false;
  for(int i=1;i<argc;i++){
-  if(!strcmp(argv[i],"--mute"))muted=true;
+  if(!strcmp(argv[i],"--mute"))force_mute=true;
   else if(!strcmp(argv[i],"--frames")&&i+1<argc){
    char *end;unsigned long n=strtoul(argv[++i],&end,10);
    if(*end||!n||n>1000000)return 2;
@@ -208,8 +278,10 @@ int main(int argc,char **argv){
  display=XOpenDisplay(NULL);if(!display){fputs("Cannot open X11 display (XWayland is supported).\n",stderr);return 1;}
  int screen=DefaultScreen(display);visual=DefaultVisual(display,screen);depth=DefaultDepth(display,screen);
  if(visual->class!=TrueColor){fputs("TrueColor X11 display required.\n",stderr);XCloseDisplay(display);return 1;}
+ options_load(screen);if(force_mute)muted=true;
  if(!open_save()){fputs("Cannot lock save file; close another instance or check folder permissions.\n",stderr);close_save();XCloseDisplay(display);return 1;}
  if(!game_start()){close_save();XCloseDisplay(display);return 1;}
+ game_set_light_mode(light);
  window=XCreateSimpleWindow(display,RootWindow(display,screen),0,0,width,height,0,0,BlackPixel(display,screen));
  XStoreName(display,window,SML_WINDOW_TITLE);gc=XCreateGC(display,window,0,NULL);
  XSelectInput(display,window,ExposureMask|StructureNotifyMask|KeyPressMask|KeyReleaseMask|FocusChangeMask);
@@ -224,11 +296,12 @@ int main(int argc,char **argv){
    XEvent e;XNextEvent(display,&e);
    switch(e.type){
    case ClientMessage:if((Atom)e.xclient.data.l[0]==del)stop=1;break;
-   case ConfigureNotify:width=e.xconfigure.width;height=e.xconfigure.height;XClearWindow(display,window);dirty=true;break;
+   case ConfigureNotify:width=e.xconfigure.width;height=e.xconfigure.height;if(!full){windowed_width=width;windowed_height=height;}XClearWindow(display,window);dirty=true;break;
    case Expose:dirty=true;break;
    case UnmapNotify:hidden=true;keys=0;memset(held,0,sizeof held);audio_reset();break;
    case MapNotify:hidden=false;dirty=true;configure_clock(&clock,now(),0,0,true);break;
-   case FocusOut:keys=0;memset(held,0,sizeof held);break;
+   case FocusIn:focused=true;break;
+   case FocusOut:focused=false;keys=0;memset(held,0,sizeof held);break;
    case KeyRelease:{
     if(!detectable&&XPending(display)){
      XEvent next;XPeekEvent(display,&next);
@@ -247,7 +320,8 @@ int main(int argc,char **argv){
     else if(k==XK_F2){light=!light;game_set_light_mode(light);}
     else if(k==XK_F3){stretch=!stretch;XClearWindow(display,window);dirty=true;}
     else if(k==XK_F4){stats=!stats;last_stats=now();count=draw_count=0;XStoreName(display,window,SML_WINDOW_TITLE);}
-    else if(k==XK_F11)fullscreen();
+    else if(k==XK_F5){gamepad=!gamepad;close_joy();retry_joy=0;}
+    else if(k==XK_F11){full=!full;fullscreen();}
     else if(k==XK_m){muted=!muted;audio_reset();if(!muted&&!pcm)audio_open();}
     break;
    }}
@@ -255,7 +329,7 @@ int main(int argc,char **argv){
   if(stop)break;
   int64_t t=now();
   if(!paused&&!hidden&&t>=clock.deadline){
-   int16_t samples[AUDIO_FRAMES_MAX*2];bool draw=game_frame(keys,samples);
+   int16_t samples[AUDIO_FRAMES_MAX*2];bool draw=game_frame(keys|joystick(t),samples);
    frames++;count++;if(draw){drawn++;draw_count++;dirty=true;}
    audio_frame(&clock,samples);advance_clock(&clock,t,now());
   }
@@ -270,7 +344,7 @@ int main(int argc,char **argv){
   int64_t wait=clock.deadline-now();int ms=paused||hidden?100:wait>0?(int)((wait+999)/1000):0;
   struct pollfd p={ConnectionNumber(display),POLLIN,0};poll(&p,1,ms);
  }
- bool ok=store();close_save();if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);}
+ bool ok=store();options_store();close_joy();close_save();if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);}
  if(image)XDestroyImage(image);
  XFreeGC(display,gc);XDestroyWindow(display,window);XCloseDisplay(display);game_stop();
  if(limit)printf("frames=%u drawn=%u\n",frames,drawn);
