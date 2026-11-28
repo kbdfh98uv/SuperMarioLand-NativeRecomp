@@ -13,7 +13,7 @@ To import a private ZIP or folder without renaming files manually, run `python i
 
 Open **Abrir compilador.cmd** and choose one edition or **Coleccion completa (4 ediciones)**. The builder validates every selected input before compiling. See the [input names and hashes](roms/README.md). From the command line, `python compilar.py --game all --jobs 2` builds all four. The default and `--game both` build the two Land 1 editions.
 
-Open **salida/Coleccion.exe** to play. It enables the editions present alongside it, starts the chosen game with that directory as its working directory, then exits. You can move the folder to another PC. Keep the save files there when moving an existing collection. To build just the menu, use `python compilar.py --game selector`.
+Open **salida/Coleccion.exe** to play. It enables the editions present alongside it, starts the chosen game with that directory as its working directory, then exits. You can move the folder to another PC. Keep the save files there when moving an existing collection. Games also use the executable directory when launched directly. Save updates flush a temporary file before publication, preserve a correctly sized backup if the main file is truncated, and report failures on exit. Backups are not game-checksum validated; do not run two copies of the same edition against the same save directory. To build just the menu, use `python compilar.py --game selector`.
 
 ## Verification
 
@@ -29,4 +29,4 @@ python stability/probar-coleccion.py --game sml2dx
 python stability/probar-hibrido.py
 ```
 
-GitHub Actions uses synthetic cartridges and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.
+GitHub Actions tests save-transaction failures, cross-builds both Land 2 Win32 frontends using synthetic cartridges, and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.

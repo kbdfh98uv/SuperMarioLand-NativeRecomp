@@ -30,6 +30,10 @@ jobs:
           /tmp/sml-presentation
           gcc -std=c11 -O2 stability/pacing-test.c -o /tmp/sml-pacing
           /tmp/sml-pacing
+      - name: Save transaction failure scenarios
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iwin95 stability/test-savefile.c -o /tmp/sml-savefile
+          /tmp/sml-savefile
       - name: Synthetic IPS parser and AOT opcode coverage
         run: |
           python3 - <<'PY'
@@ -70,7 +74,7 @@ jobs:
   windows-scripts:
     name: Portable builder scripts (Windows)
     runs-on: windows-2022
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Parse Windows PowerShell scripts
@@ -84,6 +88,13 @@ jobs:
           Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
       - name: Private input ZIP importer (synthetic files)
         run: python stability/test-importar-roms.py
+      - name: Build actual Land 2 Win32 frontends with synthetic cartridges
+        shell: powershell
+        run: |
+          $env:CLANG = (Get-Command clang.exe).Source
+          $env:LLD_LINK = (Get-Command lld-link.exe).Source
+          python stability/test-win32-build.py
+          if ($LASTEXITCODE) { throw 'Synthetic Win32 build failed' }
       - name: Build and exercise the standalone Win32 selector
         shell: powershell
         run: ./stability/test-selector.ps1

@@ -8,7 +8,9 @@ static const U count = sizeof editions / sizeof editions[0];
 static const char title[] = "Super Mario Land Native Collection";
 static char folder[MAX_PATH_CHARS], path[MAX_PATH_CHARS];
 static unsigned folder_length;
-static H buttons[sizeof editions / sizeof editions[0]];
+static H buttons[sizeof editions / sizeof editions[0]], label;
+static const char ready_text[] = "Elegi una edicion para jugar.";
+static const char empty_text[] = "Compila un juego y coloca su EXE junto al selector.";
 
 typedef struct {
     D size; char *reserved, *desktop, *title;
@@ -52,6 +54,18 @@ static void play(H window, unsigned index) {
     MessageBoxA(window, "No se pudo abrir el juego. Revisa el ejecutable en esta carpeta.", title, 0x10);
 }
 
+static H refresh(void) {
+    H first = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!buttons[i]) continue;
+        int ready = available(i);
+        EnableWindow(buttons[i], ready);
+        if (ready && !first) first = buttons[i];
+    }
+    if (label) SetWindowTextA(label, first ? ready_text : empty_text);
+    return first;
+}
+
 static L WINAPI menu_proc(H window, U msg, U wp, L lp) {
     if (msg == 0x0111) { /* WM_COMMAND */
         unsigned id = wp & 0xffff;
@@ -60,8 +74,7 @@ static L WINAPI menu_proc(H window, U msg, U wp, L lp) {
         return 0;
     }
     if (msg == 0x0006 && (wp & 0xffff)) { /* WM_ACTIVATE */
-        for (unsigned i = 0; i < count; ++i)
-            if (buttons[i]) EnableWindow(buttons[i], available(i));
+        refresh();
     }
     if (msg == 0x0002) { PostQuitMessage(0); return 0; }
     return DefWindowProcA(window, msg, wp, lp);
@@ -95,9 +108,9 @@ static int run(void) {
         EnableWindow(buttons[i], ready);
         if (ready && !first) first = buttons[i];
     }
-    H label = CreateWindowExA(0, "STATIC", first ? "Elegi una edicion para jugar." :
-        "Compila un juego y coloca su EXE junto al selector.", 0x50000000,
+    label = CreateWindowExA(0, "STATIC", first ? ready_text : empty_text, 0x50000000,
         16, 14, 302, 20, window, 0, instance, 0);
+    if (!label) return 1;
     SendMessageA(label, 0x0030, (U)font, 1);
     ShowWindow(window, 1);
     if (first) SetFocus(first);

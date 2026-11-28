@@ -67,3 +67,7 @@ IMP int WINAPI EnableWindow(H,int);
 IMP int WINAPI IsDialogMessageA(H,MSG*);
 IMP L WINAPI SendMessageA(H,U,U,L);
 IMP H WINAPI SetFocus(H);
+IMP D WINAPI GetLastError(void);
+IMP int WINAPI FlushFileBuffers(H);
+IMP int WINAPI SetCurrentDirectoryA(const char*);
+IMP int WINAPI SetWindowTextA(H,const char*);

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "presentation.h"
+#include "savefile.h"
 #define STYLE 0x00cf0000u /* overlapped window, resizable, minimize/maximize */
 #define FULL_STYLE 0x80000000u /* borderless popup */
 #define START_SCALE 2
@@ -142,26 +143,50 @@ static uint8_t save_data[GAME_SAVE_SIZE], saved_data[GAME_SAVE_SIZE];
 static bool have_save;
 static bool read_save(const char *name){H f=CreateFileA(name,0x80000000u,1,0,3,0x80,0);if(f==(H)(intptr_t)-1)return false;D n=0;bool ok=GetFileSize(f,0)==sizeof save_data && ReadFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data;CloseHandle(f);return ok;}
 static void load_save(void){if(read_save(SAVE_NAME)||read_save(SAVE_NAME ".bak")){game_import_save(save_data);memcpy(saved_data,save_data,sizeof save_data);have_save=true;}}
-static void store_save(void){
+static const char *const save_paths[] = {SAVE_NAME, SAVE_NAME ".bak", SAVE_NAME ".tmp"};
+static SaveStatus save_status(SaveSlot slot) {
+ H f=CreateFileA(save_paths[slot],0x80000000u,1,0,3,0x80,0);
+ if(f==(H)(intptr_t)-1) {D e=GetLastError();return e==2||e==3?SAVE_ABSENT:SAVE_ERROR;}
+ D high=0,size=GetFileSize(f,&high);
+ bool ok=CloseHandle(f)!=0;
+ if(!ok||size==0xffffffffu)return SAVE_ERROR;
+ return !high&&size==sizeof save_data?SAVE_VALID:SAVE_INVALID;
+}
+static bool save_remove(SaveSlot slot){return DeleteFileA(save_paths[slot])!=0;}
+static bool save_move(SaveSlot from,SaveSlot to){return MoveFileA(save_paths[from],save_paths[to])!=0;}
+static bool save_write_temp(void){
+ H f=CreateFileA(save_paths[SAVE_TEMP],0x40000000u,0,0,2,0x80,0);
+ if(f==(H)(intptr_t)-1)return false;
+ D n=0;bool ok=WriteFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data&&FlushFileBuffers(f);
+ if(!CloseHandle(f)||!ok){DeleteFileA(save_paths[SAVE_TEMP]);return false;}
+ return true;
+}
+static const SaveOps save_ops={save_status,save_write_temp,save_remove,save_move};
+static bool store_save(void){
  game_export_save(save_data);
 #ifdef SML2
  /* The working SRAM also holds transient game data. Persist changed bytes. */
- if(!memcmp(save_data,saved_data,sizeof save_data))return;
+ if(!memcmp(save_data,saved_data,sizeof save_data))return true;
 #else
- if(save_data[0x405]!=0x77)return; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return;
+ if(save_data[0x405]!=0x77)return true; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return true;
 #endif
- H f=CreateFileA(SAVE_NAME ".tmp",0x40000000u,0,0,2,0x80,0);if(f==(H)(intptr_t)-1)return;
- D n=0;bool ok=WriteFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data; if(!CloseHandle(f)||!ok){DeleteFileA(SAVE_NAME ".tmp");return;}
- /* Keep the previous valid file until the new one is completely written. */
- if(GetFileAttributesA(SAVE_NAME)!=0xffffffffu){DeleteFileA(SAVE_NAME ".bak");if(!MoveFileA(SAVE_NAME,SAVE_NAME ".bak"))return;}
- if(!MoveFileA(SAVE_NAME ".tmp",SAVE_NAME)){MoveFileA(SAVE_NAME ".bak",SAVE_NAME);return;}
- memcpy(saved_data,save_data,sizeof save_data);have_save=true;
+ if(!save_commit(&save_ops))return false;
+ memcpy(saved_data,save_data,sizeof save_data);have_save=true;return true;
 }
 #else
-static void load_save(void){} static void store_save(void){}
+static void load_save(void){} static bool store_save(void){return true;}
 #endif
+/* Direct launch and selector launch must use the same local save directory. */
+static bool use_exe_folder(void){
+ char folder[260]; D n=GetModuleFileNameA(0,folder,sizeof folder);
+ if(!n||n>=sizeof folder)return false;
+ while(n&&folder[n-1]!='\\')--n;
+ if(!n)return false;
+ folder[n]=0;return SetCurrentDirectoryA(folder)!=0;
+}
 static int run(void){
  native_dpi();
+ if(!use_exe_folder()){MessageBoxA(0,"No se pudo acceder a la carpeta del juego.",title,16);return 1;}
 #ifdef DX_EXTERNAL_ROM
 if(!load_dx()){MessageBoxA(0,"Coloca la ROM Super Mario Land DX 2.0 (smldx.gbc) en la carpeta de trabajo.",title,16);return 1;}
 #endif
@@ -176,5 +201,5 @@ if(!game_start()){MessageBoxA(0,"No se pudo iniciar el juego.",title,16);return 
  RECT client,wr; if(GetClientRect(window,&client)&&GetWindowRect(window,&wr))SetWindowPos(window,0,0,0,wr.right-wr.left+GAME_WIDTH*START_SCALE-client.right,wr.bottom-wr.top+GAME_HEIGHT*START_SCALE-client.bottom,0x16);
  present();ShowWindow(window,1);audio_start();bool fine=timeBeginPeriod(1)==0;FrameClock clock={.frequency=1000000};D last_save=timeGetTime();
  for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,0xbf);continue;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);reset=false;}if(t>=clock.deadline){if(game_frame(buttons,samples))present();audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,0xbf);}}
- done:if(fine)timeEndPeriod(1);audio_stop();store_save();game_stop();return 0;}
+ done:if(fine)timeEndPeriod(1);audio_stop();bool saved=store_save();game_stop();if(!saved){MessageBoxA(0,"No se pudo guardar la partida. Revisa el espacio y los permisos de la carpeta. La copia anterior se conserva cuando es posible.",title,16);return 4;}return 0;}
 void entry(void){exit(run());}

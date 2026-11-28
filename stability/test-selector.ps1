@@ -14,6 +14,7 @@ public static class MenuProbe {
     [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 }
 '@
 function Open-Selector {
@@ -41,6 +42,20 @@ $stub = Join-Path $out 'stub.exe'
 Add-Type -TypeDefinition $testSource -OutputAssembly $stub -OutputType WindowsApplication
 $p = Open-Selector
 try { Check-Buttons $p.MainWindowHandle -1 } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }; $p.Dispose() }
+$p = Open-Selector
+$refreshFile = Join-Path $out $editions.sml2.exe
+try {
+    Check-Buttons $p.MainWindowHandle -1
+    Copy-Item -LiteralPath $stub -Destination $refreshFile
+    [void][MenuProbe]::SendMessage($p.MainWindowHandle, 6, [IntPtr]1, [IntPtr]::Zero)
+    Check-Buttons $p.MainWindowHandle 2
+    Remove-Item -LiteralPath $refreshFile
+    [void][MenuProbe]::SendMessage($p.MainWindowHandle, 6, [IntPtr]1, [IntPtr]::Zero)
+    Check-Buttons $p.MainWindowHandle -1
+} finally {
+    if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }; $p.Dispose()
+    if (Test-Path -LiteralPath $refreshFile) { Remove-Item -LiteralPath $refreshFile }
+}
 $index = 0
 foreach ($edition in $editions.PSObject.Properties) {
     $file = Join-Path $out $edition.Value.exe
