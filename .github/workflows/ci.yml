@@ -45,6 +45,8 @@ jobs:
           ops, helpers = runpy.run_path('aot/generate.py')['load_ops']()
           assert set(ops) == set(range(256)) and helpers
           PY
+      - name: Synthetic DMG MBC1 and SRAM tests
+        run: CC=gcc sh stability/probar-sml2.sh
       - name: Synthetic large ROM AOT address separation
         run: python3 stability/test-aot-large-rom.py
       - name: Check that no private game inputs are tracked
