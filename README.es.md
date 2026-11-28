@@ -82,3 +82,7 @@ No fuerces la inclusión de ROMs, parches, código generado o juegos compilados 
 ## Licencia y créditos
 
 MIT para el motor autorizado y las modificaciones. Conservá los avisos originales. Consultá [LICENSE](LICENSE), [CREDITS.md](CREDITS.md) y [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). La licencia no cubre el juego de Nintendo, sus recursos, el parche de Toruzz ni los datos generados localmente. Proyecto no afiliado ni respaldado por Nintendo o Toruzz.
+
+## Linux (experimental)
+
+Frontend nativo X11/ALSA sin SDL. Compilá con `python3 linux/build.py --game all --jobs 2`. [Dependencias, controles y limitaciones](COLLECTION.md#native-linux-frontend-experimental).
