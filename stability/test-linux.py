@@ -17,6 +17,7 @@ for game,size,h in [('sml2',524288,(0,3,4,2)),('sml2dx',1048576,(192,27,5,2))]:
 with tempfile.TemporaryDirectory() as d:
     out=pathlib.Path(d)
     run(sys.executable,'linux/build.py','--game','all','--generated','--out-dir',out)
+    assert (out/'Coleccion').read_bytes()[:4]==bytes([127,69,76,70])
     for game in ('SuperMarioLand','SuperMarioLandDX','SuperMarioLand2','SuperMarioLand2DX'):
         exe=out/game
         assert exe.read_bytes()[:4]==bytes([127,69,76,70])

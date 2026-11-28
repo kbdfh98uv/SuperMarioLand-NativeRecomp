@@ -53,16 +53,28 @@ def build(game, out, jobs):
         os.replace(exe,out/NAMES[game])
     print(out/NAMES[game],flush=True)
 
+def build_selector(out):
+    cc=os.environ.get('CC','cc')
+    flags=shlex.split(subprocess.check_output(['pkg-config','--cflags','--libs','x11'],text=True))
+    with tempfile.TemporaryDirectory(prefix='sml-selector-',dir=out) as temp:
+        exe=Path(temp)/'Coleccion'
+        run([cc,'-std=c11','-O2',ROOT/'linux/selector.c',*flags,'-o',exe])
+        os.replace(exe,out/'Coleccion')
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--game',choices=[*NAMES,'all','both'],default='all')
+    p.add_argument('--game',choices=[*NAMES,'all','both','selector'],default='all')
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida-linux')
     p.add_argument('--generated',action='store_true',help='Use existing generated inputs (CI/internal)')
     a=p.parse_args()
     out=a.out_dir.resolve();out.mkdir(parents=True,exist_ok=True)
+    if a.game=='selector':
+        build_selector(out)
+        return
     if not a.generated: run([sys.executable,ROOT/'preparar_roms.py','--game',a.game])
     for game in (tuple(NAMES) if a.game=='all' else ('mono','dx') if a.game=='both' else (a.game,)):
         build(game,out,a.jobs)
+    build_selector(out)
 if __name__=='__main__':
     main()

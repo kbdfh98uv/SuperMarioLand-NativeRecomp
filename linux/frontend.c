@@ -29,6 +29,7 @@ static Visual *visual;
 static int depth, width=320,height=288;
 static bool stretch,light,paused,muted,stats,hidden,dirty=true;
 static uint8_t keys;
+static bool held[256];
 static volatile sig_atomic_t stop;
 static snd_pcm_t *pcm;
 static int64_t remainder;
@@ -76,15 +77,22 @@ static void render(void){
   if(!image->data){XDestroyImage(image);image=NULL;return;}
   XClearWindow(display,window);
  }
+ #ifdef SML_MONO
  unsigned long palette[4];
-#ifdef SML_MONO
  for(int i=0;i<4;i++)palette[i]=pixel(dmg_palette[i]);
 #endif
  unsigned long row[GAME_WIDTH];
  int last_y=-1;
+ const uint16_t endian=1;
+ bool fast=image->bits_per_pixel==32&&image->byte_order==(*(const uint8_t*)&endian?LSBFirst:MSBFirst);
  for(int y=0;y<v.h;y++){
   int sy=y*GAME_HEIGHT/v.h;
-  if(sy!=last_y){
+  if(sy==last_y){
+   memcpy(image->data+(size_t)y*image->bytes_per_line,
+          image->data+(size_t)(y-1)*image->bytes_per_line,image->bytes_per_line);
+   continue;
+  }
+  {
    for(int x=0;x<GAME_WIDTH;x++){
 #ifdef SML_MONO
     row[x]=palette[game_shades[sy*GAME_WIDTH+x]&3];
@@ -94,7 +102,10 @@ static void render(void){
    }
    last_y=sy;
   }
-  for(int x=0;x<v.w;x++)XPutPixel(image,x,y,row[x*GAME_WIDTH/v.w]);
+  if(fast){
+   uint32_t *dst=(uint32_t *)(image->data+(size_t)y*image->bytes_per_line);
+   for(int x=0;x<v.w;x++)dst[x]=(uint32_t)row[x*GAME_WIDTH/v.w];
+  }else for(int x=0;x<v.w;x++)XPutPixel(image,x,y,row[x*GAME_WIDTH/v.w]);
  }
  XPutImage(display,window,gc,image,0,0,v.x,v.y,v.w,v.h);XFlush(display);dirty=false;
 }
@@ -203,7 +214,7 @@ int main(int argc,char **argv){
  XStoreName(display,window,SML_WINDOW_TITLE);gc=XCreateGC(display,window,0,NULL);
  XSelectInput(display,window,ExposureMask|StructureNotifyMask|KeyPressMask|KeyReleaseMask|FocusChangeMask);
  Atom del=XInternAtom(display,"WM_DELETE_WINDOW",False);XSetWMProtocols(display,window,&del,1);
- Bool detectable;XkbSetDetectableAutoRepeat(display,True,&detectable);
+ Bool detectable=False;XkbSetDetectableAutoRepeat(display,True,&detectable);
  XMapWindow(display,window);XFlush(display);
  signal(SIGINT,on_signal);signal(SIGTERM,on_signal);
  audio_open();FrameClock clock={.frequency=1000000};configure_clock(&clock,now(),0,0,true);
@@ -215,12 +226,23 @@ int main(int argc,char **argv){
    case ClientMessage:if((Atom)e.xclient.data.l[0]==del)stop=1;break;
    case ConfigureNotify:width=e.xconfigure.width;height=e.xconfigure.height;XClearWindow(display,window);dirty=true;break;
    case Expose:dirty=true;break;
-   case UnmapNotify:hidden=true;keys=0;audio_reset();break;
+   case UnmapNotify:hidden=true;keys=0;memset(held,0,sizeof held);audio_reset();break;
    case MapNotify:hidden=false;dirty=true;configure_clock(&clock,now(),0,0,true);break;
-   case FocusOut:keys=0;break;
-   case KeyRelease:keys&=~key(XLookupKeysym(&e.xkey,0));break;
+   case FocusOut:keys=0;memset(held,0,sizeof held);break;
+   case KeyRelease:{
+    if(!detectable&&XPending(display)){
+     XEvent next;XPeekEvent(display,&next);
+     if(next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time)break;
+    }
+    held[e.xkey.keycode&255]=false;
+    keys=0;
+    for(int i=0;i<256;i++)if(held[i])keys|=key(XkbKeycodeToKeysym(display,(KeyCode)i,0,0));
+    break;
+   }
    case KeyPress:{
     KeySym k=XLookupKeysym(&e.xkey,0);keys|=key(k);
+    if(held[e.xkey.keycode&255])break;
+    held[e.xkey.keycode&255]=true;
     if(k==XK_p||k==XK_Escape){paused=!paused;audio_reset();configure_clock(&clock,now(),0,0,true);}
     else if(k==XK_F2){light=!light;game_set_light_mode(light);}
     else if(k==XK_F3){stretch=!stretch;XClearWindow(display,window);dirty=true;}
