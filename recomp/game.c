@@ -108,8 +108,10 @@ bool game_frame(uint8_t buttons, int16_t *audio)
     machine.ppu.skip_pixels = !draw;
     gb_run_frame(game);
     minigb_apu_audio_callback(game->apu, audio);
-    audio[AUDIO_SAMPLES_TOTAL] = audio[AUDIO_SAMPLES_TOTAL - 2];
-    audio[AUDIO_SAMPLES_TOTAL + 1] = audio[AUDIO_SAMPLES_TOTAL - 1];
+    if (audio) {
+        audio[AUDIO_SAMPLES_TOTAL] = audio[AUDIO_SAMPLES_TOTAL - 2];
+        audio[AUDIO_SAMPLES_TOTAL + 1] = audio[AUDIO_SAMPLES_TOTAL - 1];
+    }
     draw_next = !half_rate || !draw;
     return draw;
 }

@@ -121,8 +121,9 @@ static void audio_open(void){
   snd_pcm_close(pcm);pcm=NULL;
  }
 }
+static bool audio_output(void){return !muted&&pcm!=NULL;}
 static void audio_frame(const FrameClock *clock,const int16_t *samples){
- if(muted||!pcm)return;
+ if(!audio_output())return;
  int16_t output[PCM_CAPACITY*2];snd_pcm_sframes_t delay=0;
  int correction=0;
  if(snd_pcm_delay(pcm,&delay)>=0){if(delay>1600)correction=-1;else if(delay<400)correction=1;}
@@ -134,6 +135,7 @@ static void audio_frame(const FrameClock *clock,const int16_t *samples){
 }
 static void audio_close(void){if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);pcm=NULL;}}
 #else
+static bool audio_output(void){return false;}
 static void audio_open(void){}
 static void audio_reset(void){}
 static void audio_close(void){}
@@ -341,7 +343,7 @@ int main(int argc,char **argv){
   if(stop)break;
   int64_t t=now();
   if(!paused&&!hidden&&t>=clock.deadline){
-   int16_t samples[AUDIO_FRAMES_MAX*2];bool draw=game_frame(keys|joystick(t),samples);
+   int16_t samples[AUDIO_FRAMES_MAX*2];bool draw=game_frame(keys|joystick(t),audio_output()?samples:NULL);
    frames++;count++;if(draw){drawn++;draw_count++;dirty=true;}
    audio_frame(&clock,samples);advance_clock(&clock,t,now());
   }

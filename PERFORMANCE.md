@@ -63,3 +63,22 @@ python3 stability/benchmark-lto.py --game both --baseline-ppu /tmp/ppu-before.c 
 ```
 
 Opt-in separate output folders: `python compilar.py --game sml2dx --lto --out-dir salida-lto` or `python3 linux/build.py --game sml2dx --lto --out-dir salida-linux-lto`. The normal build and GUI defaults are unchanged. The LTO experiment is not promoted to the default until measured on the target Windows device; memory pages, CRT and event scheduling remain separate phases.
+
+
+## Phase 3 — memory dispatch, sprites, CRT and muted audio
+
+Baseline 03447ea; seven alternating/rotating repetitions, GCC -O2, real Land 2 replays, process CPU seconds without per-frame hashes. All candidates matched video/audio/SRAM in separate hashed validation.
+
+| Variant | Land 2 (s) | Land 2 DX (s) | Decision |
+|---|---:|---:|---|
+| Baseline | 0.263572 | 0.407046 | retain |
+| HRAM-first | 0.252542 | 0.419683 | reject unconditional path; DX regresses |
+| 4 KiB page switch | 0.255968 | 0.416493 | reject; no consistent benefit |
+| 16-entry page classification table | 0.261426 | 0.422866 | reject; extra indirect access |
+| CGB sprite clipped spans/direct planes/transparent row skip | — | 0.416104 | reject; slower in this workload |
+
+All variants preserve DMA checks and mapper/I/O fallback. This is not a verdict on an independently designed cached-pointer page table; that requires bank invalidation tests and remains pending. Sprite claimed-array and other strategies remain open. No experimental memory or sprite changes are in production.
+
+CRT: word-at-a-time copy/fill/compare using packed may_alias 32-bit words, retaining exact byte order and tail handling. Native x86-64 microbenchmark (GCC -O2 -fno-builtin, single run) for 160-byte blocks: copy 0.023191 -> 0.004348 s, fill 0.009676 -> 0.003148 s, compare 0.019518 -> 0.006359 s. Four-byte fill was slightly slower (0.057854 -> 0.059927 s); larger block savings are substantial in this isolated test. No claim of actual Windows CPU reduction. CI exercises all 0..256 lengths and source/destination alignment offsets 0..7, canaries, and comparison ordering.
+
+Muted audio: NULL output skips mixing but retains every frequency, duty, envelope, sweep, length, wave and LFSR update. The original callback and new normal/muted callback matched entire APU state and resumed samples in 4,000 randomized register-write frames plus periodic resume frames. Seven 10,000-frame APU-only samples: median audible 0.047085 s, muted 0.034715 s (26.3% lower APU CPU time). Frontends request NULL only when output is disabled/unavailable; normal replay remains hashed. Physical audio hardware and actual i486 performance remain unverified.

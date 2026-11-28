@@ -119,7 +119,7 @@ struct minigb_apu_ctx {
  *
  * \param ctx Library context. Must be initialised with audio_init().
  * \param stream Allocated pointer to store audio samples. Must be at least
- *		AUDIO_SAMPLES_TOTAL in size.
+ *		AUDIO_SAMPLES_TOTAL in size, or NULL to advance the identical channel state without mixing.
  */
 void minigb_apu_audio_callback(struct minigb_apu_ctx *ctx,
 		audio_sample_t *stream);

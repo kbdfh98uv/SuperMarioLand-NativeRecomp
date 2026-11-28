@@ -18,5 +18,6 @@ void game_export_save(uint8_t *data);
 bool game_start(void);
 void game_stop(void);
 void game_set_light_mode(bool enabled);
+/* audio may be NULL; APU state and guest timing are still advanced. */
 bool game_frame(uint8_t buttons, int16_t *audio);
 #endif

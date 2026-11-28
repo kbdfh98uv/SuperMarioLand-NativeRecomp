@@ -148,19 +148,20 @@ static void update_square(struct minigb_apu_ctx *ctx, audio_sample_t *samples,
 
 		while (update_freq(c, &pos)) {
 			c->square.duty_counter = (c->square.duty_counter + 1) & 7;
-			sample += ((pos - prev_pos) / c->freq_inc) * c->val;
+			if (samples) sample += ((pos - prev_pos) / c->freq_inc) * c->val;
 			c->val = (c->square.duty & (1 << c->square.duty_counter)) ?
 				VOL_INIT_MAX / MAX_CHAN_VOLUME :
 				VOL_INIT_MIN / MAX_CHAN_VOLUME;
 			prev_pos = pos;
 		}
 
-		sample += c->val;
-		sample *= c->volume;
-		sample /= 4;
-
-		samples[i + 0] += sample * c->on_left * ctx->vol_l;
-		samples[i + 1] += sample * c->on_right * ctx->vol_r;
+		if (samples) {
+			sample += c->val;
+			sample *= c->volume;
+			sample /= 4;
+			samples[i + 0] += sample * c->on_left * ctx->vol_l;
+			samples[i + 1] += sample * c->on_right * ctx->vol_r;
+		}
 	}
 }
 
@@ -201,24 +202,26 @@ static void update_wave(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 
 		while (update_freq(c, &pos)) {
 			c->val = (c->val + 1) & 31;
-			sample += ((pos - prev_pos) / c->freq_inc) *
+			if (samples) sample += ((pos - prev_pos) / c->freq_inc) *
 				((audio_sample_t)c->wave.sample - 8) *
 					(AUDIO_SAMPLE_MAX/64);
 			c->wave.sample = wave_sample(ctx, c->val, c->volume);
 			prev_pos  = pos;
 		}
 
-		sample += ((audio_sample_t)c->wave.sample - 8) *
-				(audio_sample_t)(AUDIO_SAMPLE_MAX/64);
-		{
-			/* First element is unused. */
-			audio_sample_t div[] = { AUDIO_SAMPLE_MAX, 1, 2, 4 };
-			sample = sample / (div[c->volume]);
+		if (samples) {
+			sample += ((audio_sample_t)c->wave.sample - 8) *
+					(audio_sample_t)(AUDIO_SAMPLE_MAX/64);
+			{
+				/* First element is unused. */
+				audio_sample_t div[] = { AUDIO_SAMPLE_MAX, 1, 2, 4 };
+				sample = sample / (div[c->volume]);
+			}
+	
+			sample /= 4;
+			samples[i + 0] += sample * c->on_left * ctx->vol_l;
+			samples[i + 1] += sample * c->on_right * ctx->vol_r;
 		}
-
-		sample /= 4;
-		samples[i + 0] += sample * c->on_left * ctx->vol_l;
-		samples[i + 1] += sample * c->on_right * ctx->vol_r;
 	}
 }
 
@@ -271,16 +274,17 @@ static void update_noise(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 					VOL_INIT_MIN / MAX_CHAN_VOLUME;
 			}
 
-			sample += ((pos - prev_pos) / c->freq_inc) * c->val;
+			if (samples) sample += ((pos - prev_pos) / c->freq_inc) * c->val;
 			prev_pos = pos;
 		}
 
-		sample += c->val;
-		sample *= c->volume;
-		sample /= 4;
-
-		samples[i + 0] += sample * c->on_left * ctx->vol_l;
-		samples[i + 1] += sample * c->on_right * ctx->vol_r;
+		if (samples) {
+			sample += c->val;
+			sample *= c->volume;
+			sample /= 4;
+			samples[i + 0] += sample * c->on_left * ctx->vol_l;
+			samples[i + 1] += sample * c->on_right * ctx->vol_r;
+		}
 	}
 }
 
@@ -290,7 +294,7 @@ static void update_noise(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 void minigb_apu_audio_callback(struct minigb_apu_ctx *ctx,
 		audio_sample_t *stream)
 {
-	memset(stream, 0, AUDIO_SAMPLES_TOTAL * sizeof(audio_sample_t));
+	if (stream) memset(stream, 0, AUDIO_SAMPLES_TOTAL * sizeof(audio_sample_t));
 	update_square(ctx, stream, 0);
 	update_square(ctx, stream, 1);
 	update_wave(ctx, stream);
