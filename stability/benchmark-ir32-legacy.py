@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess as sp
 import tempfile
+from ir32_calls import report_calls
 
 ROOT=Path(__file__).resolve().parents[1]
 REL=Path('recomp/supermarioland-recomp-main/gbrecomp/runtime')
@@ -96,6 +97,7 @@ def main():
                         capture_output=True,text=True,timeout=300)
                     if save.read_bytes()!=expected[j][1]:raise SystemExit('Timed SRAM mismatch')
                     dump=Path(str(log)+'.1')
+                    report_calls(dump,game,name,phase)
                     count+=count_dump(dump)
                     if name in ('normal','lto'):
                         print(game,name,phase,'exclusive function costs:',flush=True)
