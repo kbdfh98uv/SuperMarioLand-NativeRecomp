@@ -1,7 +1,7 @@
 # Exercise the shipped Win32 menu on Windows with harmless stub executables.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $env:RUNNER_TEMP 'Native Collection Test'
+$out = Join-Path $env:RUNNER_TEMP ('Native Collection Test ' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $env:CLANG = (Get-Command clang.exe).Source
 $env:LLD_LINK = (Get-Command lld-link.exe).Source
@@ -73,7 +73,21 @@ foreach ($edition in $editions.PSObject.Properties) {
         if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
         $p.Dispose()
     }
-    Remove-Item -LiteralPath $file,$marker
+    # The child writes its marker before exiting; Windows locks its image
+    # until process teardown. Retry only the expected transient file lock.
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (Test-Path -LiteralPath $file) {
+        try { Remove-Item -LiteralPath $file -ErrorAction Stop }
+        catch [System.UnauthorizedAccessException] {
+            if ([DateTime]::UtcNow -ge $deadline) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+        catch [System.IO.IOException] {
+            if ([DateTime]::UtcNow -ge $deadline) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    Remove-Item -LiteralPath $marker
     $index++
 }
 Write-Host 'Verified the empty collection and each of the four launch targets.'
