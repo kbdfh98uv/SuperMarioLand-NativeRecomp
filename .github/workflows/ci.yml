@@ -84,7 +84,7 @@ jobs:
       - name: Parse Windows PowerShell scripts
         shell: powershell
         run: |
-          Get-ChildItem compilador -Filter *.ps1 | ForEach-Object {
+          Get-ChildItem compilador,stability -Filter *.ps1 | ForEach-Object {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }

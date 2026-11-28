@@ -30,3 +30,7 @@ python stability/probar-hibrido.py
 ```
 
 GitHub Actions tests save-transaction failures, builds and launches both Land 2 Win32 frontends using synthetic cartridges, checks exclusive save locking and preference persistence, and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.
+
+## Measure actual Windows gameplay
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File stability/benchmark-windows.ps1 -Game sml2 -Seconds 60` after building that edition. The script starts the local game, enables F4 stats, samples CPU (100% = one logical core), working set, private memory, peak working set and FPS each second, and writes CSV in `registros/`. Play normally while it runs. Missing FPS samples are blank (e.g. before the first title update); paused/background samples are not representative of gameplay. It leaves the game open for safe saving. Results depend on hardware and input sequence and are not comparable to synthetic CI timings.
