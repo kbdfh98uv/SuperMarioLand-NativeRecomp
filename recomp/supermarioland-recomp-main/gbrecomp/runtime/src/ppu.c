@@ -161,6 +161,7 @@ static uint8_t apply_palette(uint8_t color, uint8_t palette) {
 /**
  * @brief Render background/window for current scanline (DMG + CGB)
  */
+#ifdef SML_PPU_TEST
 static void render_bg_scanline(GBPPU* ppu, GBContext* ctx, uint8_t* bg_prio) {
     uint8_t scanline = ppu->ly;
 
@@ -259,6 +260,8 @@ static void render_bg_scanline(GBPPU* ppu, GBContext* ctx, uint8_t* bg_prio) {
     }
 }
 
+#endif
+
 static uint8_t reverse_bits(uint8_t value) {
     static const uint8_t reversed_nibble[16] = {
         0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15
@@ -309,8 +312,10 @@ static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* b
         }
     }
 
+    if (!sprite_count) return;
     /* CGB resolves sprite priority before background priority. */
-    uint8_t claimed[GB_SCREEN_WIDTH] = {0};
+    uint8_t claimed[GB_SCREEN_WIDTH];
+    if (ppu->cgb_mode) memset(claimed, 0, sizeof claimed);
     for (int k = 0; k < sprite_count; k++) {
         int i = ppu->cgb_mode ? k : sprite_count - 1 - k;
         OAMEntry* sprite = (OAMEntry*)(ctx->oam + sprites[i] * 4);
@@ -409,6 +414,67 @@ static void draw_dmg_span(GBPPU *ppu, GBContext *ctx, uint8_t *out, uint8_t *pri
     }
 }
 
+/* CGB tile spans: fetch each tile row and its attributes once per span.
+ * The BG wraps at 256 pixels; the window can start inside its first tile. */
+static void draw_cgb_span(GBPPU *ppu, GBContext *ctx, uint8_t *out, uint32_t *rgb,
+                          uint8_t *prio, unsigned length, unsigned map_x,
+                          unsigned map_y, uint16_t map) {
+    const uint8_t *row = ctx->vram + (map - 0x8000) + (map_y >> 3) * 32;
+    while (length) {
+        unsigned col = (map_x >> 3) & 31;
+        uint8_t tile = row[col], attrs = row[0x2000 + col];
+        unsigned y = map_y & 7;
+        if (attrs & BG_ATTR_FLIP_Y) y = 7 - y;
+        unsigned address = get_tile_data_addr(ppu, tile, false) - 0x8000 + y * 2;
+        if (attrs & BG_ATTR_VRAM_BANK) address += 0x2000;
+        uint8_t low = ctx->vram[address], high = ctx->vram[address + 1];
+        const uint32_t *palette = ppu->bg_rgb + (attrs & BG_ATTR_PALETTE) * 4;
+        unsigned priority = attrs & BG_ATTR_PRIORITY;
+        unsigned count = 8 - (map_x & 7);
+        if (count > length) count = length;
+        length -= count;
+        unsigned bit = map_x & 7;
+        if (!(attrs & BG_ATTR_FLIP_X)) bit = 7 - bit;
+        int step = (attrs & BG_ATTR_FLIP_X) ? 1 : -1;
+        map_x += count;
+        while (count--) {
+            unsigned color = ((low >> bit) & 1) | (((high >> bit) & 1) << 1);
+            *out++ = color;
+            *rgb++ = palette[color];
+            *prio++ = color | priority;
+            bit += step;
+        }
+    }
+}
+
+static void draw_cgb_background(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
+    unsigned base = ppu->ly * GB_SCREEN_WIDTH;
+    uint8_t *out = ppu->framebuffer + base;
+    uint32_t *rgb = ppu->rgb_framebuffer + base;
+    if (!(ppu->lcdc & LCDC_LCD_ENABLE)) {
+        memset(out, 0, GB_SCREEN_WIDTH);
+        memset(prio, 0, GB_SCREEN_WIDTH);
+        return;
+    }
+    bool window = (ppu->lcdc & LCDC_WINDOW_ENABLE) && ppu->wx <= 166 && ppu->wy <= ppu->ly;
+    int split = window ? (ppu->wx < 7 ? 0 : ppu->wx - 7) : GB_SCREEN_WIDTH;
+    draw_cgb_span(ppu, ctx, out, rgb, prio, split, ppu->scx,
+                  (ppu->ly + ppu->scy) & 255, get_bg_tilemap_addr(ppu));
+    if (window) {
+        ppu->window_triggered = true;
+        draw_cgb_span(ppu, ctx, out + split, rgb + split, prio + split, GB_SCREEN_WIDTH - split,
+                      split + 7 - ppu->wx, ppu->window_line++, get_window_tilemap_addr(ppu));
+    }
+}
+
+#ifdef SML_PPU_TEST
+void ppu_test_reference_scanline(GBPPU *ppu, GBContext *ctx) {
+    uint8_t prio[GB_SCREEN_WIDTH];
+    render_bg_scanline(ppu, ctx, prio);
+    render_sprites_scanline(ppu, ctx, prio);
+}
+#endif
+
 static void draw_dmg_background(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
     uint8_t *out = &ppu->framebuffer[ppu->ly * GB_SCREEN_WIDTH];
     if (!(ppu->lcdc & LCDC_BG_ENABLE)) {
@@ -431,7 +497,7 @@ static void draw_dmg_background(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
 
 void ppu_render_scanline(GBPPU* ppu, GBContext* ctx) {
     uint8_t bg_prio[GB_SCREEN_WIDTH];
-    if (ppu->cgb_mode) render_bg_scanline(ppu, ctx, bg_prio);
+    if (ppu->cgb_mode) draw_cgb_background(ppu, ctx, bg_prio);
     else draw_dmg_background(ppu, ctx, bg_prio);
     render_sprites_scanline(ppu, ctx, bg_prio);
 }
