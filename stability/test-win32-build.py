@@ -55,7 +55,7 @@ def launch_check(exe, cwd):
         assert u.PostMessageW(windows[0],0x111,102,0)
         assert u.PostMessageW(windows[0],0x10,0,0)
         assert child.wait(timeout=15) == 0
-        assert cfg.read_bytes()[:4] == b'SM\\x01\\x01'
+        assert cfg.read_bytes()[:4] == bytes([83,77,1,1]), cfg.read_bytes().hex()
         h = k.CreateFileW(str(lock),0xc0000000,0,None,3,0x80,None)
         assert h != invalid, 'Save lock remained held after exit'
         k.CloseHandle(h)
