@@ -10,14 +10,15 @@ p.add_argument('--game',choices=[*editions,'both','all','selector'],default='bot
 p.add_argument('--jobs',type=int,choices=range(1,5),default=4,help='Parallel compiler processes (1-4)')
 p.add_argument('--out-dir',type=Path,default=root,help='Directory for finished executables')
 p.add_argument('--lto',action='store_true',help='Experimental link-time optimization; keep default build unchanged')
+p.add_argument('--small-aot',action='store_true',help='Optional lower-memory native-handler profile for Land 2 editions')
 a=p.parse_args()
 a.out_dir=a.out_dir.resolve();a.out_dir.mkdir(parents=True,exist_ok=True)
 if a.game in ('both','all'):
  for game in (tuple(editions) if a.game=='all' else ('mono','dx')):
-  sp.run([sys.executable, __file__, '--game', game, '--jobs', str(a.jobs), '--out-dir', str(a.out_dir), *(['--lto'] if a.lto else [])],check=True)
+  sp.run([sys.executable, __file__, '--game', game, '--jobs', str(a.jobs), '--out-dir', str(a.out_dir), *(['--lto'] if a.lto else []), *(['--small-aot'] if a.small_aot else [])],check=True)
  raise SystemExit(0)
 mono=a.game in ('mono','sml2')
-w=root/'win95';out=w/('obj_'+a.game+'_aot'+('_lto' if a.lto else ''));out.mkdir(exist_ok=True)
+w=root/'win95';out=w/('obj_'+a.game+'_aot'+('_lto' if a.lto else '')+('_small' if a.small_aot else ''));out.mkdir(exist_ok=True)
 clang=os.environ.get('CLANG','clang');link=os.environ.get('LLD_LINK','lld-link')
 imports=collections.defaultdict(list);decl=[]
 for line in (w/'apis.txt').read_text().splitlines():
@@ -53,6 +54,7 @@ else:
   # Use that dispatch directly, including after bank changes and interrupts.
   files.remove(g/'rom.c')
   flags+=['-DSML2']
+  if a.small_aot:flags+=['-DSML_AOT_SMALL']
  else:
   flags+=['-DGB_RECOMPILED_DISPATCH']
  def common(f):return compile(f,['-Dgb_interpret=gb_aot_execute'] if f.name in ('rom.c','gbrt.c') else [])

@@ -18,6 +18,7 @@ def main():
     p.add_argument('--game',choices=['sml2','sml2dx','both'],default='both')
     p.add_argument('--runs',type=int,default=7)
     p.add_argument('--baseline-ppu',type=Path,help='Optional pre-span PPU source, for DX only')
+    p.add_argument('--small-aot',action='store_true',help='Include the optional compact memory profile')
     a=p.parse_args()
     if a.runs<3: p.error('At least three runs required')
     for game in ('sml2','sml2dx') if a.game=='both' else (a.game,):
@@ -27,6 +28,7 @@ def main():
         if game=='sml2': flags+=['-DSML_MONO','-DGB_INDEXED_DMG']
         g=R.parent.parent/('generated_'+game)
         modes={'normal':(R/'src/ppu.c',[]),'lto':(R/'src/ppu.c',['-flto'])}
+        if a.small_aot: modes['small']=(R/'src/ppu.c',['-DSML_AOT_SMALL'])
         if a.baseline_ppu and game=='sml2dx': modes={'pre-span':(a.baseline_ppu.resolve(),[]),**modes}
         with tempfile.TemporaryDirectory() as tmp:
             t=Path(tmp);expected=None;results={k:[] for k in modes}
