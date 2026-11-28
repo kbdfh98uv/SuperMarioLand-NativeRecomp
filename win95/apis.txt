@@ -67,3 +67,8 @@ user32|int|EnableWindow|H,int
 user32|int|IsDialogMessageA|H,MSG*
 user32|L|SendMessageA|H,U,U,L
 user32|H|SetFocus|H
+kernel32|D|GetLastError|void
+kernel32|int|FlushFileBuffers|H
+kernel32|int|SetCurrentDirectoryA|const char*
+user32|int|SetWindowTextA|H,const char*
+winmm|U|joyGetPosEx|U,void*

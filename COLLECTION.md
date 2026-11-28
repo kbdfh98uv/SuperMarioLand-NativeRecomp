@@ -13,7 +13,7 @@ To import a private ZIP or folder without renaming files manually, run `python i
 
 Open **Abrir compilador.cmd** and choose one edition or **Coleccion completa (4 ediciones)**. The builder validates every selected input before compiling. See the [input names and hashes](roms/README.md). From the command line, `python compilar.py --game all --jobs 2` builds all four. The default and `--game both` build the two Land 1 editions.
 
-Open **salida/Coleccion.exe** to play. It enables the editions present alongside it, starts the chosen game with that directory as its working directory, then exits. You can move the folder to another PC. Keep the save files there when moving an existing collection. To build just the menu, use `python compilar.py --game selector`.
+Open **salida/Coleccion.exe** to play. It enables the editions present alongside it, starts the chosen game with that directory as its working directory, then exits. You can move the folder to another PC. Keep the save files there when moving an existing collection. Games also use the executable directory when launched directly. Save updates flush a temporary file before publication, preserve a correctly sized backup if the main file is truncated, repair the primary on the next save even if SRAM has not changed, and report failures on exit. Backups are not game-checksum validated. Battery-backed games hold an exclusive lock file for the lifetime of the process, so two instances cannot write the same save; the OS releases the lock even after a crash. The empty lock file may remain. The per-edition .cfg stores window size, sound, light mode and stretch preference. F4 displays actual game-frame and rendered-frame rates; legacy Windows joystick buttons 1/2/3/4 map to A/B/Select/Start, with stick or POV directions. Controller input is ignored without focus. To build just the menu, use `python compilar.py --game selector`.
 
 ## Verification
 
@@ -29,4 +29,8 @@ python stability/probar-coleccion.py --game sml2dx
 python stability/probar-hibrido.py
 ```
 
-GitHub Actions uses synthetic cartridges and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.
+GitHub Actions tests save-transaction failures, builds and launches both Land 2 Win32 frontends using synthetic cartridges, checks exclusive save locking and preference persistence, and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.
+
+## Measure actual Windows gameplay
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File stability/benchmark-windows.ps1 -Game sml2 -Seconds 60` after building that edition. The script starts the local game, enables F4 stats, samples CPU (100% = one logical core), working set, private memory, peak working set and FPS each second, and writes CSV in `registros/`. Play normally while it runs. Missing FPS samples are blank (e.g. before the first title update); paused/background samples are not representative of gameplay. It leaves the game open for safe saving. Results depend on hardware and input sequence and are not comparable to synthetic CI timings.

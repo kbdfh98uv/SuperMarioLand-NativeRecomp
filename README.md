@@ -82,3 +82,7 @@ In Land 1 DX, Shift selects OPTIONS, Enter opens it, Shift moves between setting
 ## License and credits
 
 MIT for the authorized engine and modifications; preserve the original notices. See [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [CREDITS.md](CREDITS.md). This license does not cover Nintendo's games or assets, Toruzz's patch, or locally generated game-derived code. Not affiliated with or endorsed by Nintendo or Toruzz.
+
+### Collection quality-of-life
+
+The portable builder includes a hash-checked ZIP import button. Games remember window size, mute, light mode and scaling per edition. F4 displays game-frame/rendered-frame rates; a legacy WinMM controller maps buttons 1–4 to A/B/Select/Start. Battery saves are locked against simultaneous writers. See [COLLECTION.md](COLLECTION.md) for details and limitations.

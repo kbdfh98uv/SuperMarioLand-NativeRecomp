@@ -1,7 +1,8 @@
 ﻿param(
-    [ValidateSet('setup','build')][string]$Action = 'build',
+    [ValidateSet('setup','build','import')][string]$Action = 'build',
     [ValidateSet('mono','dx','sml2','sml2dx','both','all','selector')][string]$Game = 'both',
-    [ValidateRange(1,4)][int]$Jobs = 2
+    [ValidateRange(1,4)][int]$Jobs = 2,
+    [string]$Source = ''
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -97,6 +98,11 @@ try {
         & $python -X utf8 -u (Join-Path $root 'compilar.py') --game $Game --jobs $Jobs --out-dir $out
         if ($LASTEXITCODE -ne 0) { throw "Compilacion fallida (codigo $LASTEXITCODE). Consulta el registro de errores." }
         Log "Ejecutables generados en $out"
+    } elseif ($Action -eq 'import') {
+        if (-not $Source) { throw 'Falta el archivo a importar.' }
+        & $python -X utf8 -u (Join-Path $root 'importar_roms.py') $Source
+        if ($LASTEXITCODE -ne 0) { throw 'Importacion fallida. Consulta el registro.' }
+        Log 'Importacion terminada. Selecciona una edicion y compila.'
     } else { Log 'Dependencias preparadas. Ya puedes compilar sin Internet.' }
     $exitCode = 0
 } catch {

@@ -8,7 +8,9 @@ static const U count = sizeof editions / sizeof editions[0];
 static const char title[] = "Super Mario Land Native Collection";
 static char folder[MAX_PATH_CHARS], path[MAX_PATH_CHARS];
 static unsigned folder_length;
-static H buttons[sizeof editions / sizeof editions[0]];
+static H buttons[sizeof editions / sizeof editions[0]], label;
+static const char ready_text[] = "Elegi una edicion para jugar.";
+static const char empty_text[] = "Compila un juego y coloca su EXE junto al selector.";
 
 typedef struct {
     D size; char *reserved, *desktop, *title;
@@ -52,6 +54,18 @@ static void play(H window, unsigned index) {
     MessageBoxA(window, "No se pudo abrir el juego. Revisa el ejecutable en esta carpeta.", title, 0x10);
 }
 
+static H refresh(void) {
+    H first = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!buttons[i]) continue;
+        int ready = available(i);
+        EnableWindow(buttons[i], ready);
+        if (ready && !first) first = buttons[i];
+    }
+    if (label) SetWindowTextA(label, first ? ready_text : empty_text);
+    return first;
+}
+
 static L WINAPI menu_proc(H window, U msg, U wp, L lp) {
     if (msg == 0x0111) { /* WM_COMMAND */
         unsigned id = wp & 0xffff;
@@ -60,8 +74,7 @@ static L WINAPI menu_proc(H window, U msg, U wp, L lp) {
         return 0;
     }
     if (msg == 0x0006 && (wp & 0xffff)) { /* WM_ACTIVATE */
-        for (unsigned i = 0; i < count; ++i)
-            if (buttons[i]) EnableWindow(buttons[i], available(i));
+        refresh();
     }
     if (msg == 0x0002) { PostQuitMessage(0); return 0; }
     return DefWindowProcA(window, msg, wp, lp);
@@ -78,7 +91,7 @@ static int run(void) {
     wc.name = "SMLNativeCollection";
     if (!RegisterClassA(&wc)) return 1;
     const D style = 0x00ca0000; /* caption, system menu, minimize */
-    RECT bounds = {0, 0, 330, 52 + 40*(L)count};
+    RECT bounds = {0, 0, 460, 218};
     if (!AdjustWindowRect(&bounds, style, 0)) return 1;
     int width = bounds.right-bounds.left, height = bounds.bottom-bounds.top;
     H window = CreateWindowExA(0, wc.name, title, style, (GetSystemMetrics(0)-width)/2,
@@ -88,17 +101,24 @@ static int run(void) {
     H first = 0;
     for (unsigned i = 0; i < count; ++i) {
         buttons[i] = CreateWindowExA(0, "BUTTON", editions[i].label, 0x50010000,
-            16, 40+(int)i*40, 298, 33, window, (H)(uintptr_t)(FIRST_GAME+i), instance, 0);
+            16+(int)(i%2)*218, 62+(int)(i/2)*60, 210, 50, window, (H)(uintptr_t)(FIRST_GAME+i), instance, 0);
         if (!buttons[i]) return 1;
         SendMessageA(buttons[i], 0x0030, (U)font, 1);
         int ready = available(i);
         EnableWindow(buttons[i], ready);
         if (ready && !first) first = buttons[i];
     }
-    H label = CreateWindowExA(0, "STATIC", first ? "Elegi una edicion para jugar." :
-        "Compila un juego y coloca su EXE junto al selector.", 0x50000000,
-        16, 14, 302, 20, window, 0, instance, 0);
+    H heading = CreateWindowExA(0, "STATIC", "NATIVE COLLECTION  /  0.2.0", 0x50000000,
+        16, 12, 428, 20, window, 0, instance, 0);
+    if (!heading) return 1;
+    SendMessageA(heading, 0x0030, (U)font, 1);
+    label = CreateWindowExA(0, "STATIC", first ? ready_text : empty_text, 0x50000000,
+        16, 34, 428, 20, window, 0, instance, 0);
+    if (!label) return 1;
     SendMessageA(label, 0x0030, (U)font, 1);
+    H footer = CreateWindowExA(0, "STATIC", "Win32 x86  |  160 x 144  |  AOT hibrida", 0x50000000,
+        16, 188, 428, 20, window, 0, instance, 0);
+    if (footer) SendMessageA(footer, 0x0030, (U)font, 1);
     ShowWindow(window, 1);
     if (first) SetFocus(first);
     MSG msg;
