@@ -1,0 +1,257 @@
+#define _POSIX_C_SOURCE 200809L
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
+#include <alsa/asoundlib.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <poll.h>
+#include <time.h>
+#include <signal.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "game.h"
+#include "window_title.h"
+#include "pcm.h"
+#include "presentation.h"
+#include "savefile.h"
+
+static Display *display;
+static Window window;
+static GC gc;
+static XImage *image;
+static Visual *visual;
+static int depth, width=320,height=288;
+static bool stretch,light,paused,muted,stats,hidden,dirty=true;
+static uint8_t keys;
+static volatile sig_atomic_t stop;
+static snd_pcm_t *pcm;
+static int64_t remainder;
+
+static int64_t now(void){
+ struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+ return (int64_t)t.tv_sec*1000000+t.tv_nsec/1000;
+}
+static void on_signal(int sig){(void)sig;stop=1;}
+static void audio_reset(void){if(pcm){snd_pcm_drop(pcm);snd_pcm_prepare(pcm);}remainder=0;}
+static void audio_open(void){
+ if(muted)return;
+ if(snd_pcm_open(&pcm,"default",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK)<0){pcm=NULL;return;}
+ if(snd_pcm_set_params(pcm,SND_PCM_FORMAT_S16_LE,SND_PCM_ACCESS_RW_INTERLEAVED,2,AUDIO_SAMPLE_RATE,1,80000)<0){
+  snd_pcm_close(pcm);pcm=NULL;
+ }
+}
+static void audio_frame(const FrameClock *clock,const int16_t *samples){
+ if(muted||!pcm)return;
+ int16_t output[PCM_CAPACITY*2];snd_pcm_sframes_t delay=0;
+ int correction=0;
+ if(snd_pcm_delay(pcm,&delay)>=0){if(delay>1600)correction=-1;else if(delay<400)correction=1;}
+ unsigned n=pcm_prepare(output,samples,clock,&remainder,correction);
+ if(!n)return;
+ snd_pcm_sframes_t written=snd_pcm_writei(pcm,output,n);
+ if(written<0&&written!=-EAGAIN)snd_pcm_recover(pcm,(int)written,1);
+ /* Never block the guest clock waiting on an overloaded audio device. */
+}
+static unsigned long channel(unsigned c,unsigned long mask){
+ if(!mask)return 0;
+ unsigned shift=0;while(!(mask&1)){mask>>=1;shift++;}
+ return ((c*mask+127)/255)<<shift;
+}
+static unsigned long pixel(unsigned rgb){
+ return channel((rgb>>16)&255,visual->red_mask)|channel((rgb>>8)&255,visual->green_mask)|channel(rgb&255,visual->blue_mask);
+}
+static void render(void){
+ Viewport v=viewport_for(width,height,stretch);
+ if(v.w<=0||v.h<=0||v.w>8192||v.h>8192)return;
+ if(!image||image->width!=v.w||image->height!=v.h){
+  if(image){XDestroyImage(image);image=NULL;}
+  image=XCreateImage(display,visual,depth,ZPixmap,0,NULL,v.w,v.h,32,0);
+  if(!image)return;
+  image->data=calloc((size_t)image->bytes_per_line,v.h);
+  if(!image->data){XDestroyImage(image);image=NULL;return;}
+  XClearWindow(display,window);
+ }
+ unsigned long palette[4];
+#ifdef SML_MONO
+ for(int i=0;i<4;i++)palette[i]=pixel(dmg_palette[i]);
+#endif
+ unsigned long row[GAME_WIDTH];
+ int last_y=-1;
+ for(int y=0;y<v.h;y++){
+  int sy=y*GAME_HEIGHT/v.h;
+  if(sy!=last_y){
+   for(int x=0;x<GAME_WIDTH;x++){
+#ifdef SML_MONO
+    row[x]=palette[game_shades[sy*GAME_WIDTH+x]&3];
+#else
+    row[x]=pixel(game_rgb[sy*GAME_WIDTH+x]);
+#endif
+   }
+   last_y=sy;
+  }
+  for(int x=0;x<v.w;x++)XPutPixel(image,x,y,row[x*GAME_WIDTH/v.w]);
+ }
+ XPutImage(display,window,gc,image,0,0,v.x,v.y,v.w,v.h);XFlush(display);dirty=false;
+}
+static uint8_t key(KeySym k){
+ switch(k){case XK_Left:return PAD_LEFT;case XK_Right:return PAD_RIGHT;
+ case XK_Up:return PAD_UP;case XK_Down:return PAD_DOWN;
+ case XK_x:case XK_X:return PAD_A;case XK_z:case XK_Z:return PAD_B;
+ case XK_Return:return PAD_START;case XK_Shift_L:case XK_Shift_R:return PAD_SELECT;
+ default:return 0;}
+}
+static void fullscreen(void){
+ Atom state=XInternAtom(display,"_NET_WM_STATE",False),full=XInternAtom(display,"_NET_WM_STATE_FULLSCREEN",False);
+ XEvent e={0};e.xclient.type=ClientMessage;e.xclient.window=window;e.xclient.message_type=state;
+ e.xclient.format=32;e.xclient.data.l[0]=2;e.xclient.data.l[1]=(long)full;e.xclient.data.l[3]=1;
+ XSendEvent(display,DefaultRootWindow(display),False,SubstructureRedirectMask|SubstructureNotifyMask,&e);
+}
+#if !defined(SML_MONO)||defined(SML2)
+#if defined(SML2)&&defined(SML_MONO)
+#define SAVE_NAME "sml2.sav"
+#elif defined(SML2)
+#define SAVE_NAME "sml2dx.sav"
+#else
+#define SAVE_NAME "smldx.sav"
+#endif
+static const char *paths[]={SAVE_NAME,SAVE_NAME ".bak",SAVE_NAME ".tmp"};
+static uint8_t data[GAME_SAVE_SIZE],saved[GAME_SAVE_SIZE];
+static bool repair,have_save;
+static int lock_fd=-1;
+static SaveStatus status(SaveSlot slot){
+ struct stat st;
+ if(stat(paths[slot],&st)<0)return errno==ENOENT?SAVE_ABSENT:SAVE_ERROR;
+ return S_ISREG(st.st_mode)&&st.st_size==sizeof data?SAVE_VALID:SAVE_INVALID;
+}
+static bool read_save(SaveSlot slot){
+ if(status(slot)!=SAVE_VALID)return false;
+ FILE *f=fopen(paths[slot],"rb");if(!f)return false;
+ bool ok=fread(data,1,sizeof data,f)==sizeof data&&fgetc(f)==EOF;
+ if(fclose(f))ok=false;
+ return ok;
+}
+static bool write_temp(void){
+ int fd=open(paths[SAVE_TEMP],O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+ if(fd<0)return false;
+ size_t n=0;while(n<sizeof data){
+  ssize_t w=write(fd,data+n,sizeof data-n);
+  if(w<0&&errno==EINTR)continue;
+  if(w<=0)break;
+  n+=(size_t)w;
+ }
+ bool ok=n==sizeof data&&fsync(fd)==0;
+ if(close(fd))ok=false;
+ if(!ok)unlink(paths[SAVE_TEMP]);
+ return ok;
+}
+static bool remove_save(SaveSlot slot){return unlink(paths[slot])==0;}
+static bool move_save(SaveSlot from,SaveSlot to){return rename(paths[from],paths[to])==0;}
+static const SaveOps ops={status,write_temp,remove_save,move_save};
+static bool open_save(void){
+ lock_fd=open(SAVE_NAME ".lock",O_RDWR|O_CREAT|O_NOFOLLOW,0600);
+ if(lock_fd<0||flock(lock_fd,LOCK_EX|LOCK_NB)<0)return false;
+ bool ok=read_save(SAVE_MAIN);
+ if(!ok){ok=read_save(SAVE_BACKUP);repair=ok;}
+ if(ok){game_import_save(data);memcpy(saved,data,sizeof data);have_save=true;}
+ return true;
+}
+static bool store(void){
+ game_export_save(data);
+#ifndef SML2
+ if(data[0x405]!=0x77&&!repair)return true;
+#endif
+ if(!repair&&!memcmp(data,saved,sizeof data))return true;
+ if(!save_commit(&ops))return false;
+ memcpy(saved,data,sizeof data);repair=false;have_save=true;
+ int fd=open(".",O_RDONLY|O_DIRECTORY);if(fd>=0){fsync(fd);close(fd);}
+ return true;
+}
+static void close_save(void){if(lock_fd>=0)close(lock_fd);}
+#else
+static bool open_save(void){return true;}
+static bool store(void){return true;}
+static void close_save(void){}
+#endif
+static bool local_directory(void){
+ char path[4096];ssize_t n=readlink("/proc/self/exe",path,sizeof path-1);
+ if(n<=0||n>=sizeof path-1)return false;
+ path[n]=0;char *slash=strrchr(path,'/');if(!slash)return false;
+ slash[1]=0;return chdir(path)==0;
+}
+int main(int argc,char **argv){
+ unsigned limit=0,frames=0,drawn=0,count=0,draw_count=0;
+ for(int i=1;i<argc;i++){
+  if(!strcmp(argv[i],"--mute"))muted=true;
+  else if(!strcmp(argv[i],"--frames")&&i+1<argc){
+   char *end;unsigned long n=strtoul(argv[++i],&end,10);
+   if(*end||!n||n>1000000)return 2;
+   limit=(unsigned)n;
+  }else{fprintf(stderr,"Usage: %s [--mute] [--frames N]\n",argv[0]);return 2;}
+ }
+ if(!local_directory()){perror("Game directory");return 1;}
+ display=XOpenDisplay(NULL);if(!display){fputs("Cannot open X11 display (XWayland is supported).\n",stderr);return 1;}
+ int screen=DefaultScreen(display);visual=DefaultVisual(display,screen);depth=DefaultDepth(display,screen);
+ if(visual->class!=TrueColor){fputs("TrueColor X11 display required.\n",stderr);XCloseDisplay(display);return 1;}
+ if(!open_save()){fputs("Cannot lock save file; close another instance or check folder permissions.\n",stderr);close_save();XCloseDisplay(display);return 1;}
+ if(!game_start()){close_save();XCloseDisplay(display);return 1;}
+ window=XCreateSimpleWindow(display,RootWindow(display,screen),0,0,width,height,0,0,BlackPixel(display,screen));
+ XStoreName(display,window,SML_WINDOW_TITLE);gc=XCreateGC(display,window,0,NULL);
+ XSelectInput(display,window,ExposureMask|StructureNotifyMask|KeyPressMask|KeyReleaseMask|FocusChangeMask);
+ Atom del=XInternAtom(display,"WM_DELETE_WINDOW",False);XSetWMProtocols(display,window,&del,1);
+ Bool detectable;XkbSetDetectableAutoRepeat(display,True,&detectable);
+ XMapWindow(display,window);XFlush(display);
+ signal(SIGINT,on_signal);signal(SIGTERM,on_signal);
+ audio_open();FrameClock clock={.frequency=1000000};configure_clock(&clock,now(),0,0,true);
+ int64_t last_save=now(),last_stats=last_save;
+ while(!stop&&(!limit||frames<limit)){
+  while(XPending(display)){
+   XEvent e;XNextEvent(display,&e);
+   switch(e.type){
+   case ClientMessage:if((Atom)e.xclient.data.l[0]==del)stop=1;break;
+   case ConfigureNotify:width=e.xconfigure.width;height=e.xconfigure.height;XClearWindow(display,window);dirty=true;break;
+   case Expose:dirty=true;break;
+   case UnmapNotify:hidden=true;keys=0;audio_reset();break;
+   case MapNotify:hidden=false;dirty=true;configure_clock(&clock,now(),0,0,true);break;
+   case FocusOut:keys=0;break;
+   case KeyRelease:keys&=~key(XLookupKeysym(&e.xkey,0));break;
+   case KeyPress:{
+    KeySym k=XLookupKeysym(&e.xkey,0);keys|=key(k);
+    if(k==XK_p||k==XK_Escape){paused=!paused;audio_reset();configure_clock(&clock,now(),0,0,true);}
+    else if(k==XK_F2){light=!light;game_set_light_mode(light);}
+    else if(k==XK_F3){stretch=!stretch;XClearWindow(display,window);dirty=true;}
+    else if(k==XK_F4){stats=!stats;last_stats=now();count=draw_count=0;XStoreName(display,window,SML_WINDOW_TITLE);}
+    else if(k==XK_F11)fullscreen();
+    else if(k==XK_m){muted=!muted;audio_reset();if(!muted&&!pcm)audio_open();}
+    break;
+   }}
+  }
+  if(stop)break;
+  int64_t t=now();
+  if(!paused&&!hidden&&t>=clock.deadline){
+   int16_t samples[AUDIO_FRAMES_MAX*2];bool draw=game_frame(keys,samples);
+   frames++;count++;if(draw){drawn++;draw_count++;dirty=true;}
+   audio_frame(&clock,samples);advance_clock(&clock,t,now());
+  }
+  if(dirty&&!hidden)render();
+  if(t-last_save>=5000000){if(!store())fputs("Save failed; will retry.\n",stderr);last_save=t;}
+  if(stats&&t-last_stats>=1000000){
+   char title[128];double seconds=(t-last_stats)/1000000.0;
+   snprintf(title,sizeof title,"%s | FPS %.1f | Draw %.1f",SML_WINDOW_TITLE,count/seconds,draw_count/seconds);
+   XStoreName(display,window,title);count=draw_count=0;last_stats=t;
+  }
+  if(limit&&frames>=limit)break;
+  int64_t wait=clock.deadline-now();int ms=paused||hidden?100:wait>0?(int)((wait+999)/1000):0;
+  struct pollfd p={ConnectionNumber(display),POLLIN,0};poll(&p,1,ms);
+ }
+ bool ok=store();close_save();if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);}
+ if(image)XDestroyImage(image);
+ XFreeGC(display,gc);XDestroyWindow(display,window);XCloseDisplay(display);game_stop();
+ if(limit)printf("frames=%u drawn=%u\n",frames,drawn);
+ if(!ok){fputs("Final save failed; previous backup retained when possible.\n",stderr);return 4;}
+ return 0;
+}

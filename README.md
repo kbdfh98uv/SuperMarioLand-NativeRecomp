@@ -86,3 +86,7 @@ MIT for the authorized engine and modifications; preserve the original notices. 
 ### Collection quality-of-life
 
 The portable builder includes a hash-checked ZIP import button. Games remember window size, mute, light mode and scaling per edition. F4 displays game-frame/rendered-frame rates; a legacy WinMM controller maps buttons 1–4 to A/B/Select/Start. Battery saves are locked against simultaneous writers. See [COLLECTION.md](COLLECTION.md) for details and limitations.
+
+## Linux (experimental)
+
+Native X11/ALSA frontend without SDL. Build with `python3 linux/build.py --game all --jobs 2`. See [dependencies, controls and limitations](COLLECTION.md#native-linux-frontend-experimental).

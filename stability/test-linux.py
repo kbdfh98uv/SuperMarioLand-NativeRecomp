@@ -1,0 +1,33 @@
+"""Exercise real Linux frontends with synthetic inputs, never private ROMs."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+def run(*args,**kwargs):
+    return subprocess.run([str(a) for a in args],cwd=ROOT,check=True,**kwargs)
+run(sys.executable,'-c',"""
+from preparar_roms import prepare
+for game,size,h in [('sml2',524288,(0,3,4,2)),('sml2dx',1048576,(192,27,5,2))]:
+    rom=bytearray(size)
+    rom[0x100:0x102]=bytes([0x18,0xfe])
+    rom[0x143],rom[0x147],rom[0x148],rom[0x149]=h
+    prepare(game,bytes(rom))
+""")
+with tempfile.TemporaryDirectory() as d:
+    out=pathlib.Path(d)
+    run(sys.executable,'linux/build.py','--game','all','--generated','--out-dir',out)
+    for game in ('SuperMarioLand','SuperMarioLandDX','SuperMarioLand2','SuperMarioLand2DX'):
+        exe=out/game
+        assert exe.read_bytes()[:4]==bytes([127,69,76,70])
+        if game.startswith('SuperMarioLand2'):
+            save=out/('sml2dx.sav' if game.endswith('DX') else 'sml2.sav')
+            data=bytes([42])+bytes(8191)
+            save.write_bytes(b'broken')
+            save.with_suffix('.sav.bak').write_bytes(data)
+        result=run('xvfb-run','-a',exe,'--mute','--frames','120',capture_output=True,text=True,timeout=30)
+        assert 'frames=120 drawn=120' in result.stdout,result.stdout
+        if game.startswith('SuperMarioLand2'):
+            assert save.read_bytes()==data
+            assert save.with_suffix('.sav.bak').read_bytes()==data
+        print(game, result.stdout.strip(),flush=True)

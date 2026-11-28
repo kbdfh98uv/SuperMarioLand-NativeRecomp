@@ -34,3 +34,9 @@ GitHub Actions tests save-transaction failures, builds and launches both Land 2 
 ## Measure actual Windows gameplay
 
 Run `powershell -NoProfile -ExecutionPolicy Bypass -File stability/benchmark-windows.ps1 -Game sml2 -Seconds 60` after building that edition. The script starts the local game, enables F4 stats, samples CPU (100% = one logical core), working set, private memory, peak working set and FPS each second, and writes CSV in `registros/`. Play normally while it runs. Missing FPS samples are blank (e.g. before the first title update); paused/background samples are not representative of gameplay. It leaves the game open for safe saving. Results depend on hardware and input sequence and are not comparable to synthetic CI timings.
+
+## Native Linux frontend (experimental)
+
+Requires a Linux X11 session or XWayland, a C/C++ compiler, Python 3, pkg-config, Xlib and ALSA development headers. On Debian/Ubuntu/Mint: `sudo apt install build-essential python3 pkg-config libx11-dev libasound2-dev`. On Arch: `sudo pacman -S --needed base-devel python libx11 alsa-lib`.
+
+After importing your private inputs, run `python3 linux/build.py --game all --jobs 2` (or use mono, dx, sml2, sml2dx, both). Executables go to `salida-linux/`; launch the desired edition directly. Each save uses the executable directory and the same format as Windows. Never copy over a save while the game is running. Keyboard: arrows, X/Z, Enter, Shift; P/Esc pause, M mute, F2 light mode, F3 stretch, F4 FPS, F11 fullscreen (requires a compatible window manager). Audio uses ALSA nonblocking playback and falls back to silent play if no device is available. This first Linux frontend does not yet have a graphical selector, gamepad support or persistent window settings. Windows behavior is unchanged. No SDL.
