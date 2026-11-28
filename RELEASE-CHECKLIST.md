@@ -1,6 +1,6 @@
 # 0.2.0-rc1 — validation checklist
 
-The four-edition Win32 collection is a release candidate, not a claim of complete game accuracy or certified Windows 95 compatibility.
+The four-edition Win32 and Linux collection is a release candidate, not a claim of complete game accuracy or certified Windows 95 compatibility.
 
 - [x] Shared engine and separate edition executables, selector, portable compiler, GUI ZIP importer and private hash-checked inputs.
 - [x] Per-edition preferences, controller mapping, FPS display, backup repair, exclusive save locking and error handling.
@@ -8,7 +8,10 @@ The four-edition Win32 collection is a release candidate, not a claim of complet
 - [x] Candidate source at 74d079e: cross-compiled both Land 2 editions with locally supplied actual game inputs and both Land 1 editions with synthetic cartridges on Linux.
 - [x] Real-input headless Land 2 regression on 74d079e: each edition matched the interpreter on 1,500 frames from new save and 1,500 frames after reopening it (6,000 frames total), including cumulative video/audio hashes and complete SRAM.
 - [x] Baseline Land 1 gameplay regression results documented in PR #1.
-- [ ] Re-run Land 1 real-input regressions on this candidate (the supplied archive contains Land 2 only).
+- [x] Repeated all 26 Land 1 actual-input regressions (2 mono, 12 DX, 12 held-out DX) on the candidate using exact hash-matched inputs recovered from user-provided private archives.
+- [x] Repeated all 6,000 Land 2 actual-input regression frames on the unchanged guest engine; video/audio hashes and SRAM match.
+- [x] Native Linux builds and 120-frame Xvfb graphical smoke tests succeeded for all four actual editions (silent build, no hardware audio validation).
+- [x] [Final Linux/Windows PR CI](https://github.com/kbdfh98uv/SuperMarioLand-NativeRecomp/actions/runs/46185093282) passed: all four synthetic Linux windows, light mode persistence, save repair, native selector launches and Win32 builds. Integrated in PR #3.
 - [ ] Full playthroughs of both Land 2 editions and real Windows graphical gameplay.
 - [ ] Measure real gameplay CPU, RAM and FPS on target low-end hardware using the benchmark script.
 - [ ] Verify physical gamepads and actual Windows 95 compatibility.
