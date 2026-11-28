@@ -22,4 +22,4 @@ A preliminary Linux x86-64 headless run on an Intel Xeon Platinum 8573C (1479fcc
 
 These are one local run per mode, not statistically robust estimates, target-device FPS, or memory measurements of the Win32 frontend. AOT trades additional lookup-table memory for speed; no new engine optimization is claimed. Windows measurements can be collected with stability/benchmark-windows.ps1.
 
-No private ROM, patch, save, generated game code or playable binary is distributed. Linux remains a host for building/testing; a native Linux graphical frontend is a separate platform project.
+No private ROM, patch, save, generated game code or playable binary is distributed. The new Linux frontend is developed independently of the Win32 binary. Its X11/ALSA build, selector, keyboard, save and configuration code are in linux/. Actual Linux audio devices and physical gamepads still require hardware validation.

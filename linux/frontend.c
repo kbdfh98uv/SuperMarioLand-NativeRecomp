@@ -3,7 +3,9 @@
 #include <X11/Xutil.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
+#ifndef SML_NO_AUDIO
 #include <alsa/asoundlib.h>
+#endif
 #include <sys/file.h>
 #include <linux/joystick.h>
 #include <sys/stat.h>
@@ -34,8 +36,10 @@ static int windowed_width=320,windowed_height=288;
 static uint8_t keys;
 static bool held[256];
 static volatile sig_atomic_t stop;
+#ifndef SML_NO_AUDIO
 static snd_pcm_t *pcm;
 static int64_t remainder;
+#endif
 
 static int64_t now(void){
  struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
@@ -108,9 +112,10 @@ static uint8_t joystick(int64_t t){
  if(pad_buttons[3]||pad_buttons[7])p|=PAD_START;
  return p;
 }
+#ifndef SML_NO_AUDIO
 static void audio_reset(void){if(pcm){snd_pcm_drop(pcm);snd_pcm_prepare(pcm);}remainder=0;}
 static void audio_open(void){
- if(muted)return;
+ if(muted||pcm)return;
  if(snd_pcm_open(&pcm,"default",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK)<0){pcm=NULL;return;}
  if(snd_pcm_set_params(pcm,SND_PCM_FORMAT_S16_LE,SND_PCM_ACCESS_RW_INTERLEAVED,2,AUDIO_SAMPLE_RATE,1,80000)<0){
   snd_pcm_close(pcm);pcm=NULL;
@@ -127,6 +132,13 @@ static void audio_frame(const FrameClock *clock,const int16_t *samples){
  if(written<0&&written!=-EAGAIN)snd_pcm_recover(pcm,(int)written,1);
  /* Never block the guest clock waiting on an overloaded audio device. */
 }
+static void audio_close(void){if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);pcm=NULL;}}
+#else
+static void audio_open(void){}
+static void audio_reset(void){}
+static void audio_close(void){}
+static void audio_frame(const FrameClock *clock,const int16_t *samples){(void)clock;(void)samples;}
+#endif
 static unsigned long channel(unsigned c,unsigned long mask){
  if(!mask)return 0;
  unsigned shift=0;while(!(mask&1)){mask>>=1;shift++;}
@@ -201,7 +213,7 @@ static void fullscreen(void){
 #endif
 static const char *paths[]={SAVE_NAME,SAVE_NAME ".bak",SAVE_NAME ".tmp"};
 static uint8_t data[GAME_SAVE_SIZE],saved[GAME_SAVE_SIZE];
-static bool repair,have_save;
+static bool repair;
 static int lock_fd=-1;
 static SaveStatus status(SaveSlot slot){
  struct stat st;
@@ -237,7 +249,7 @@ static bool open_save(void){
  if(lock_fd<0||flock(lock_fd,LOCK_EX|LOCK_NB)<0)return false;
  bool ok=read_save(SAVE_MAIN);
  if(!ok){ok=read_save(SAVE_BACKUP);repair=ok;}
- if(ok){game_import_save(data);memcpy(saved,data,sizeof data);have_save=true;}
+ if(ok){game_import_save(data);memcpy(saved,data,sizeof data);}
  return true;
 }
 static bool store(void){
@@ -247,7 +259,7 @@ static bool store(void){
 #endif
  if(!repair&&!memcmp(data,saved,sizeof data))return true;
  if(!save_commit(&ops))return false;
- memcpy(saved,data,sizeof data);repair=false;have_save=true;
+ memcpy(saved,data,sizeof data);repair=false;
  int fd=open(".",O_RDONLY|O_DIRECTORY);if(fd>=0){fsync(fd);close(fd);}
  return true;
 }
@@ -322,7 +334,7 @@ int main(int argc,char **argv){
     else if(k==XK_F4){stats=!stats;last_stats=now();count=draw_count=0;XStoreName(display,window,SML_WINDOW_TITLE);}
     else if(k==XK_F5){gamepad=!gamepad;close_joy();retry_joy=0;}
     else if(k==XK_F11){full=!full;fullscreen();}
-    else if(k==XK_m){muted=!muted;audio_reset();if(!muted&&!pcm)audio_open();}
+    else if(k==XK_m){muted=!muted;audio_reset();if(!muted)audio_open();}
     break;
    }}
   }
@@ -344,7 +356,7 @@ int main(int argc,char **argv){
   int64_t wait=clock.deadline-now();int ms=paused||hidden?100:wait>0?(int)((wait+999)/1000):0;
   struct pollfd p={ConnectionNumber(display),POLLIN,0};poll(&p,1,ms);
  }
- bool ok=store();options_store();close_joy();close_save();if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);}
+ bool ok=store();options_store();close_joy();close_save();audio_close();
  if(image)XDestroyImage(image);
  XFreeGC(display,gc);XDestroyWindow(display,window);XCloseDisplay(display);game_stop();
  if(limit)printf("frames=%u drawn=%u\n",frames,drawn);

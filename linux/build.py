@@ -18,7 +18,7 @@ NAMES = {'mono': 'SuperMarioLand', 'dx': 'SuperMarioLandDX',
 def run(args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
-def build(game, out, jobs):
+def build(game, out, jobs, no_audio=False):
     cc = os.environ.get('CC', 'cc')
     r = ROOT/'recomp'
     project = r/'supermarioland-recomp-main'
@@ -29,10 +29,11 @@ def build(game, out, jobs):
     rom = bytes(int(m[1],16) for m in re.finditer(r'0x([0-9a-fA-F]{2})\b',(g/'rom_rom.c').read_text()))
     if f'ROM SHA256: {hashlib.sha256(rom).hexdigest()}' not in aot.read_text():
         raise ValueError('AOT and embedded ROM do not match')
-    pc = lambda *args: shlex.split(subprocess.check_output(['pkg-config', *args, 'x11', 'alsa'], text=True))
+    pc = lambda *args: shlex.split(subprocess.check_output(['pkg-config', *args, 'x11', *([] if no_audio else ['alsa'])], text=True))
     flags = [cc, '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections',
              '-DAUDIO_SAMPLE_RATE=22050', '-DMINIGB_APU_AUDIO_FORMAT_S16SYS',
              *['-I'+str(p) for p in (r,rt/'include',g,vendor,ROOT/'win95')], *pc('--cflags')]
+    if no_audio: flags += ['-DSML_NO_AUDIO']
     if game in ('mono','sml2'): flags += ['-DSML_MONO','-DGB_INDEXED_DMG']
     if game in ('sml2','sml2dx'): flags += ['-DSML2']
     else: flags += ['-DGB_RECOMPILED_DISPATCH']
@@ -66,6 +67,7 @@ def main():
     p.add_argument('--game',choices=[*NAMES,'all','both','selector'],default='all')
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida-linux')
+    p.add_argument('--no-audio',action='store_true',help='Build silent frontend without ALSA development files')
     p.add_argument('--generated',action='store_true',help='Use existing generated inputs (CI/internal)')
     a=p.parse_args()
     out=a.out_dir.resolve();out.mkdir(parents=True,exist_ok=True)
@@ -74,7 +76,7 @@ def main():
         return
     if not a.generated: run([sys.executable,ROOT/'preparar_roms.py','--game',a.game])
     for game in (tuple(NAMES) if a.game=='all' else ('mono','dx') if a.game=='both' else (a.game,)):
-        build(game,out,a.jobs)
+        build(game,out,a.jobs,a.no_audio)
     build_selector(out)
 if __name__=='__main__':
     main()

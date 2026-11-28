@@ -3,6 +3,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def run(*args,**kwargs):
     return subprocess.run([str(a) for a in args],cwd=ROOT,check=True,**kwargs)
@@ -40,3 +41,13 @@ with tempfile.TemporaryDirectory() as d:
         repeat=run('xvfb-run','-a',exe,'--mute','--frames','10',capture_output=True,text=True,timeout=30)
         assert 'frames=10 drawn=5' in repeat.stdout,repeat.stdout
         print(game, result.stdout.strip(),repeat.stdout.strip(),flush=True)
+
+    # Run the real selector with harmless launch markers, isolated from games.
+    ui=out/'selector-test';ui.mkdir()
+    shutil.copyfile(out/'Coleccion',ui/'Coleccion')
+    (ui/'Coleccion').chmod(0o755)
+    for name in ('SuperMarioLand','SuperMarioLandDX','SuperMarioLand2','SuperMarioLand2DX'):
+        stub=ui/name
+        stub.write_text("#!/bin/sh\nprintf '%s' \"$0\" > selected.txt\n")
+        stub.chmod(0o755)
+    run('xvfb-run','-a',sys.executable,ROOT/'stability/test-linux-selector.py',ui,timeout=30)
