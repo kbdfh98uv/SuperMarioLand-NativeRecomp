@@ -51,11 +51,11 @@ static void options_store(void){
 typedef struct { D size,flags,x,y,z,r,u,v,buttons,number,pov,reserved1,reserved2; } JoyInfo;
 static uint8_t joystick(void){
  if(!gamepad||!focused)return 0;
- D t=timeGetTime();JoyInfo j={0};j.size=sizeof j;j.flags=0x4b; /* X,Y,buttons,POV */
+ D t=timeGetTime();JoyInfo j={0};j.size=sizeof j;j.flags=0xc3;j.pov=65535; /* X,Y,buttons,POV */
  if(pad_id<0){
   if((D)(t-pad_retry)<1000)return 0;
   pad_retry=t;
-  for(int i=0;i<2;i++)if(!joyGetPosEx(i,&j)){pad_id=i;return pad_from_joystick(j.x,j.y,j.buttons,j.pov);}
+  for(int i=0;i<2;i++){j.pov=65535;if(!joyGetPosEx(i,&j)){pad_id=i;return pad_from_joystick(j.x,j.y,j.buttons,j.pov);}}
   return 0;
  }
  if(joyGetPosEx(pad_id,&j)){pad_id=-1;pad_retry=t;return 0;}

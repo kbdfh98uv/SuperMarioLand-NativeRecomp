@@ -1,12 +1,72 @@
 """Build actual Win32 Land 2 frontends using synthetic cartridges only."""
 from pathlib import Path
 import os
+import time
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+def launch_check(exe, cwd):
+    # Run from another directory to verify portable save/config location.
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.WinDLL('user32', use_last_error=True)
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    u.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,
+                              wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    invalid = ctypes.c_void_p(-1).value
+    dx = '_DX_' in exe.name
+    lock = exe.parent / ('sml2dx.sav.lock' if dx else 'sml2.sav.lock')
+    cfg = exe.parent / ('Super Mario Land 2 DX Recomp.cfg' if dx else 'Super Mario Land 2 Recomp.cfg')
+    child = subprocess.Popen([str(exe)], cwd=cwd)
+    windows = []
+    @callback
+    def visit(hwnd, unused):
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        name = ctypes.create_unicode_buffer(128)
+        if pid.value == child.pid and u.GetClassNameW(hwnd,name,128) and name.value == 'MarioLand95':
+            windows.append(hwnd)
+        return True
+    try:
+        for _ in range(100):
+            if child.poll() is not None: raise RuntimeError(f'{exe.name}: early exit {child.returncode}')
+            u.EnumWindows(visit,0)
+            if windows: break
+            time.sleep(.1)
+        assert windows, 'Game window did not open'
+        assert lock.is_file()
+        h = k.CreateFileW(str(lock),0xc0000000,0,None,3,0x80,None)
+        if h != invalid:
+            k.CloseHandle(h)
+            raise AssertionError('Save lock was not exclusive')
+        assert ctypes.get_last_error() == 32
+        # Toggle mute through the real frontend, then close cleanly.
+        assert u.PostMessageW(windows[0],0x111,102,0)
+        assert u.PostMessageW(windows[0],0x10,0,0)
+        assert child.wait(timeout=15) == 0
+        assert cfg.read_bytes()[:4] == b'SM\\x01\\x01'
+        h = k.CreateFileW(str(lock),0xc0000000,0,None,3,0x80,None)
+        assert h != invalid, 'Save lock remained held after exit'
+        k.CloseHandle(h)
+        assert not (cwd/lock.name).exists()
+        assert not (cwd/cfg.name).exists()
+        print(f'{exe.name}: window, exclusive save lock, preferences and clean exit OK')
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
 def run(args, cwd):
     subprocess.run([str(x) for x in args], cwd=cwd, check=True)
 with tempfile.TemporaryDirectory(prefix='sml-win32-') as tmp:
@@ -41,3 +101,4 @@ for game, size, header in [('sml2', 512*1024, (0, 3, 4, 2)),
         assert int.from_bytes(data[offset+4:offset+6], 'little') == 0x14c
         assert int.from_bytes(data[offset+24:offset+26], 'little') == 0x10b
         print(f'{exe.name}: Win32 x86 PE32, {len(data)} bytes')
+        if os.name == 'nt': launch_check(exe, root)

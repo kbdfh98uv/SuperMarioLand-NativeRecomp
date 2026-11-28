@@ -64,6 +64,8 @@ $log.Multiline=$true; $log.ReadOnly=$true; $log.ScrollBars='Both'; $log.WordWrap
 $log.BackColor=[Drawing.Color]::FromArgb(24,34,46); $log.ForeColor=[Drawing.Color]::FromArgb(225,236,244)
 $log.Font = New-Object Drawing.Font('Consolas',9); $form.Controls.Add($log)
 $play = Button 'Abrir coleccion' 20 512 180 36
+$romFolder = Button 'Carpeta ROMs' 212 512 150 36
+$romFolder.Anchor = 'Bottom,Left'
 $cancel = Button 'Cancelar tarea' 405 512 120 36
 $copy = Button 'Copiar registro' 535 512 185 36
 $play.Anchor = 'Bottom,Left'
@@ -145,6 +147,7 @@ $logBtn.Add_Click({
     try { if ($dialog.ShowDialog($form) -eq [Windows.Forms.DialogResult]::OK) { Start-Worker 'import' $dialog.FileName } }
     finally { $dialog.Dispose() }
 })
+$romFolder.Add_Click({Start-Process explorer.exe -ArgumentList ('"'+$roms+'"')})
 $play.Add_Click({try { Start-Process -FilePath $selector -WorkingDirectory $out } catch { [void][Windows.Forms.MessageBox]::Show($_.ToString()) }})
 $cancel.Add_Click({
     if ($null -ne $script:process -and -not $script:process.HasExited) {

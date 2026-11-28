@@ -29,4 +29,4 @@ python stability/probar-coleccion.py --game sml2dx
 python stability/probar-hibrido.py
 ```
 
-GitHub Actions tests save-transaction failures, cross-builds both Land 2 Win32 frontends using synthetic cartridges, and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.
+GitHub Actions tests save-transaction failures, builds and launches both Land 2 Win32 frontends using synthetic cartridges, checks exclusive save locking and preference persistence, and launches substitute Windows executables to exercise game selection without private inputs. Both Land 2 editions remain experimental pending a full playthrough. Compatibility with Windows 95 hardware remains unverified.

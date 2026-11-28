@@ -92,7 +92,7 @@ jobs:
           Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
       - name: Private input ZIP importer (synthetic files)
         run: python stability/test-importar-roms.py
-      - name: Build actual Land 2 Win32 frontends with synthetic cartridges
+      - name: Build and launch Land 2 Win32 frontends with synthetic cartridges
         shell: powershell
         run: |
           $env:CLANG = (Get-Command clang.exe).Source

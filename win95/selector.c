@@ -91,7 +91,7 @@ static int run(void) {
     wc.name = "SMLNativeCollection";
     if (!RegisterClassA(&wc)) return 1;
     const D style = 0x00ca0000; /* caption, system menu, minimize */
-    RECT bounds = {0, 0, 330, 52 + 40*(L)count};
+    RECT bounds = {0, 0, 460, 218};
     if (!AdjustWindowRect(&bounds, style, 0)) return 1;
     int width = bounds.right-bounds.left, height = bounds.bottom-bounds.top;
     H window = CreateWindowExA(0, wc.name, title, style, (GetSystemMetrics(0)-width)/2,
@@ -101,17 +101,24 @@ static int run(void) {
     H first = 0;
     for (unsigned i = 0; i < count; ++i) {
         buttons[i] = CreateWindowExA(0, "BUTTON", editions[i].label, 0x50010000,
-            16, 40+(int)i*40, 298, 33, window, (H)(uintptr_t)(FIRST_GAME+i), instance, 0);
+            16+(int)(i%2)*218, 62+(int)(i/2)*60, 210, 50, window, (H)(uintptr_t)(FIRST_GAME+i), instance, 0);
         if (!buttons[i]) return 1;
         SendMessageA(buttons[i], 0x0030, (U)font, 1);
         int ready = available(i);
         EnableWindow(buttons[i], ready);
         if (ready && !first) first = buttons[i];
     }
+    H heading = CreateWindowExA(0, "STATIC", "NATIVE COLLECTION  /  0.2.0", 0x50000000,
+        16, 12, 428, 20, window, 0, instance, 0);
+    if (!heading) return 1;
+    SendMessageA(heading, 0x0030, (U)font, 1);
     label = CreateWindowExA(0, "STATIC", first ? ready_text : empty_text, 0x50000000,
-        16, 14, 302, 20, window, 0, instance, 0);
+        16, 34, 428, 20, window, 0, instance, 0);
     if (!label) return 1;
     SendMessageA(label, 0x0030, (U)font, 1);
+    H footer = CreateWindowExA(0, "STATIC", "Win32 x86  |  160 x 144  |  AOT hibrida", 0x50000000,
+        16, 188, 428, 20, window, 0, instance, 0);
+    if (footer) SendMessageA(footer, 0x0030, (U)font, 1);
     ShowWindow(window, 1);
     if (first) SetFocus(first);
     MSG msg;
