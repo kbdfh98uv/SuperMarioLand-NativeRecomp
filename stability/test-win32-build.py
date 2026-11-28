@@ -28,6 +28,12 @@ def launch_check(exe, cwd):
     dx = '_DX_' in exe.name
     lock = exe.parent / ('sml2dx.sav.lock' if dx else 'sml2.sav.lock')
     cfg = exe.parent / ('Super Mario Land 2 DX Recomp.cfg' if dx else 'Super Mario Land 2 Recomp.cfg')
+    save = exe.parent / ('sml2dx.sav' if dx else 'sml2.sav')
+    backup = save.with_suffix('.sav.bak')
+    initial = bytes([42]) + bytes(8191)
+    # A size-valid backup and truncated main simulate recovery without changing SRAM.
+    backup.write_bytes(initial)
+    save.write_bytes(b'truncated')
     child = subprocess.Popen([str(exe)], cwd=cwd)
     windows = []
     @callback
@@ -56,12 +62,14 @@ def launch_check(exe, cwd):
         assert u.PostMessageW(windows[0],0x10,0,0)
         assert child.wait(timeout=15) == 0
         assert cfg.read_bytes()[:4] == bytes([83,77,1,1]), cfg.read_bytes().hex()
+        assert save.read_bytes() == initial, 'Primary save was not repaired'
+        assert backup.read_bytes() == initial, 'Good backup was overwritten'
         h = k.CreateFileW(str(lock),0xc0000000,0,None,3,0x80,None)
         assert h != invalid, 'Save lock remained held after exit'
         k.CloseHandle(h)
         assert not (cwd/lock.name).exists()
         assert not (cwd/cfg.name).exists()
-        print(f'{exe.name}: window, exclusive save lock, preferences and clean exit OK')
+        print(f'{exe.name}: window, exclusive save lock, backup recovery, preferences and clean exit OK')
     finally:
         if child.poll() is None:
             child.kill()

@@ -190,12 +190,12 @@ static bool load_dx(void) {
 #define SAVE_NAME "smldx.sav"
 #endif
 static uint8_t save_data[GAME_SAVE_SIZE], saved_data[GAME_SAVE_SIZE];
-static bool have_save;
+static bool have_save,needs_repair;
 static H save_lock;
 static bool lock_save(void){save_lock=CreateFileA(SAVE_NAME ".lock",0xc0000000u,0,0,4,0x80,0);return save_lock!=(H)(intptr_t)-1;}
 static void unlock_save(void){if(save_lock&&save_lock!=(H)(intptr_t)-1)CloseHandle(save_lock);}
 static bool read_save(const char *name){H f=CreateFileA(name,0x80000000u,1,0,3,0x80,0);if(f==(H)(intptr_t)-1)return false;D n=0;bool ok=GetFileSize(f,0)==sizeof save_data && ReadFile(f,save_data,sizeof save_data,&n,0)&&n==sizeof save_data;CloseHandle(f);return ok;}
-static void load_save(void){if(read_save(SAVE_NAME)||read_save(SAVE_NAME ".bak")){game_import_save(save_data);memcpy(saved_data,save_data,sizeof save_data);have_save=true;}}
+static void load_save(void){bool ok=read_save(SAVE_NAME);if(!ok){ok=read_save(SAVE_NAME ".bak");needs_repair=ok;}if(ok){game_import_save(save_data);memcpy(saved_data,save_data,sizeof save_data);have_save=true;}}
 static const char *const save_paths[] = {SAVE_NAME, SAVE_NAME ".bak", SAVE_NAME ".tmp"};
 static SaveStatus save_status(SaveSlot slot) {
  H f=CreateFileA(save_paths[slot],0x80000000u,1,0,3,0x80,0);
@@ -219,12 +219,12 @@ static bool store_save(void){
  game_export_save(save_data);
 #ifdef SML2
  /* The working SRAM also holds transient game data. Persist changed bytes. */
- if(!memcmp(save_data,saved_data,sizeof save_data))return true;
+ if(!needs_repair&&!memcmp(save_data,saved_data,sizeof save_data))return true;
 #else
- if(save_data[0x405]!=0x77)return true; if(have_save&&!memcmp(save_data,saved_data,sizeof save_data))return true;
+ if(save_data[0x405]!=0x77)return true; if(!needs_repair&&have_save&&!memcmp(save_data,saved_data,sizeof save_data))return true;
 #endif
  if(!save_commit(&save_ops))return false;
- memcpy(saved_data,save_data,sizeof save_data);have_save=true;return true;
+ memcpy(saved_data,save_data,sizeof save_data);have_save=true;needs_repair=false;return true;
 }
 #else
 static void load_save(void){} static bool store_save(void){return true;}
