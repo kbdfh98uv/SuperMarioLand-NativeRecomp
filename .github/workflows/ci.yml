@@ -75,6 +75,13 @@ jobs:
           forbidden = [p for p in paths if re.search(r'\.(gbc?|ips|bps|exe|dll|trace|sav\w*)$|/generated(?:_dx|_sml2(?:dx)?)?/|^aot/(mono|dx|sml2(?:dx)?)\.c$|^build/local/|^\.herramientas/', p, re.I)]
           assert not forbidden, forbidden
           PY
+      - name: Package tracked source for local validation
+        run: git archive --format=zip --output=/tmp/native-collection-source.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-collection-source
+          path: /tmp/native-collection-source.zip
+          retention-days: 7
   windows-scripts:
     name: Portable builder scripts (Windows)
     runs-on: windows-2022
