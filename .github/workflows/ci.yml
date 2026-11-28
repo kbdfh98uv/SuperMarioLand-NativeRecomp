@@ -29,6 +29,12 @@ jobs:
           R=recomp/supermarioland-recomp-main/gbrecomp/runtime
           gcc -O2 -std=gnu11 -DSML_PPU_TEST -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ppu-spans.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-ppu-spans
           /tmp/sml-ppu-spans
+      - name: CRT word primitives and APU mute equivalence
+        run: |
+          gcc -std=c11 -O2 -fno-builtin -Iwin95 stability/test-crt-memory.c -o /tmp/sml-crt
+          /tmp/sml-crt
+          gcc -std=c11 -O2 -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -Ibuild/vendor stability/test-apu-mute.c build/vendor/minigb_apu.c -o /tmp/sml-apu-mute
+          /tmp/sml-apu-mute
       - name: Presentation and timing
         run: |
           gcc -std=c11 -O2 -Irecomp -Iwin95 stability/test-presentation.c -o /tmp/sml-presentation

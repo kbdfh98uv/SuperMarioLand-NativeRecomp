@@ -4,9 +4,10 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-void *memcpy(void*d,const void*s,size_t n){unsigned char*a=d;const unsigned char*b=s;while(n--)*a++=*b++;return d;}
-void *memset(void*d,int c,size_t n){unsigned char*a=d;while(n--)*a++=(unsigned char)c;return d;}
-int memcmp(const void*d,const void*s,size_t n){const unsigned char*a=d,*b=s;while(n--){int k=*a++-*b++;if(k)return k;}return 0;}
+#include "crt-memory.h"
+void *memcpy(void*d,const void*s,size_t n){return sml_copy(d,s,n);}
+void *memset(void*d,int c,size_t n){return sml_fill(d,c,n);}
+int memcmp(const void*d,const void*s,size_t n){return sml_compare(d,s,n);}
 size_t strlen(const char*s){size_t n=0;while(s[n])++n;return n;}
 char *strcpy(char*d,const char*s){char*a=d;while((*a++=*s++)!='\0') {}return d;}
 void *malloc(size_t n){return HeapAlloc(GetProcessHeap(),0,n?n:1);}

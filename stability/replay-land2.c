@@ -16,8 +16,13 @@ static uint8_t input(unsigned frame) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 3 || (argc == 4 && strcmp(argv[3], "--timing") == 0));
-    bool timing = argc == 4;
+    assert(argc == 3 || argc == 4);
+    bool timing = argc == 4 && !strcmp(argv[3], "--timing");
+    bool mute_reference = argc == 4 && !strcmp(argv[3], "--mute-reference");
+    bool mute_check = argc == 4 && !strcmp(argv[3], "--mute-check");
+    bool mute_timing = argc == 4 && !strcmp(argv[3], "--mute-timing");
+    assert(argc == 3 || timing || mute_reference || mute_check || mute_timing);
+    timing |= mute_timing;
     int resume = strcmp(argv[1], "resume") == 0;
     if (resume) {
         FILE *f = fopen(argv[2], "rb");
@@ -34,7 +39,8 @@ int main(int argc, char **argv) {
     int16_t audio[AUDIO_FRAMES_MAX*2];
     clock_t start = timing ? clock() : 0;
     for (unsigned frame = 0; frame < 1500; ++frame) {
-        assert(game_frame(input(frame), audio));
+        bool quiet = (mute_reference || mute_check) && (frame % 120 < 90);
+        assert(game_frame(input(frame), (mute_check && quiet) || mute_timing ? NULL : audio));
         if (!timing) {
         for (int i = 0; i < GAME_WIDTH*GAME_HEIGHT; ++i) {
 #ifdef SML_MONO
@@ -43,7 +49,7 @@ int main(int argc, char **argv) {
             video = (video ^ game_rgb[i]) * 16777619u;
 #endif
         }
-        for (unsigned i = 0; i < AUDIO_FRAMES_MAX*2; ++i)
+        if (!quiet) for (unsigned i = 0; i < AUDIO_FRAMES_MAX*2; ++i)
             sound = (sound ^ (uint16_t)audio[i]) * 16777619u;
         printf("%08x %08x\n", video, sound);
         }
