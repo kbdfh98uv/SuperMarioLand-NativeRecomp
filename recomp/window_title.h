@@ -1,7 +1,9 @@
 #ifndef SML_WINDOW_TITLE_H
 #define SML_WINDOW_TITLE_H
 
-#ifdef SML_MONO
+#if defined(SML2)
+#define SML_WINDOW_TITLE "Super Mario Land 2 Recomp"
+#elif defined(SML_MONO)
 #define SML_WINDOW_TITLE "Super Mario Land Recomp"
 #else
 #define SML_WINDOW_TITLE "Super Mario Land DX Recomp"

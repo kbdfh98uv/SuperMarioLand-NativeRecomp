@@ -495,6 +495,10 @@ uint8_t gb_read8(GBContext* ctx, uint16_t addr) {
         /* MBC1 Mode 1: Upper bits affect bank 0 region too */
         if (ctx->mbc_type >= 0x01 && ctx->mbc_type <= 0x03 && ctx->mbc_mode == 1) {
             uint32_t bank0 = (uint32_t)ctx->rom_bank_upper << 5;
+#ifdef SML2
+            /* The 512 KiB cartridge has only five connected ROM bank bits. */
+            bank0 &= 31;
+#endif
             uint32_t rom_addr = (bank0 * 0x4000) + addr;
             if (rom_addr < ctx->rom_size) {
                 return ctx->rom[rom_addr];
@@ -642,6 +646,10 @@ void gb_write8(GBContext* ctx, uint16_t addr, uint8_t value) {
                     ctx->ram_bank = ctx->rom_bank_upper;
                 }
             }
+ #ifdef SML2
+            ctx->rom_bank &= 31;
+            ctx->ram_bank = 0; /* The 8 KiB SRAM has no bank address lines. */
+#endif
             /* MBC1 quirk: Banks 0x00, 0x20, 0x40, 0x60 map to 0x01, 0x21, 0x41, 0x61 */
             if ((ctx->rom_bank & 0x1F) == 0) {
                 ctx->rom_bank = (ctx->rom_bank & 0x60) | 0x01;

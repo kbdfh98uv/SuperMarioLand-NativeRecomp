@@ -41,7 +41,9 @@ static bool half_rate, draw_next;
 
 bool game_start(void)
 {
-#ifdef SML_MONO
+ #if defined(SML2)
+    if (rom_size != 524288 || rom_data[0x147] != 3 || rom_data[0x148] != 4 || rom_data[0x149] != 2) return false;
+#elif defined(SML_MONO)
     if (rom_size != 65536 || rom_data[0x147] != 1 || rom_data[0x148] != 1 || rom_data[0x149] != 0) return false;
 #else
     if (rom_size != 262144 || rom_data[0x143] != 0xc0 || rom_data[0x147] != 0x1b || rom_data[0x148] != 3 || rom_data[0x149] != 2) return false;
@@ -61,7 +63,7 @@ bool game_start(void)
     game->io = machine.io;
     game->rom = rom_data;
     game->rom_size = rom_size;
-#ifndef SML_MONO
+#if !defined(SML_MONO) || defined(SML2)
     game->eram = cart_ram;
     game->eram_size = sizeof cart_ram;
 #endif

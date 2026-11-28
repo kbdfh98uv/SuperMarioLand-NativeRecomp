@@ -13,6 +13,7 @@ $script:errPath = $null
 $script:operation = ''
 $mono = Join-Path $out 'Super_Mario_Land_Recomp_Windows95.exe'
 $dx = Join-Path $out 'Super_Mario_Land_DX_Recomp_Windows95.exe'
+$sml2 = Join-Path $out 'Super_Mario_Land_2_Recomp_Windows95.exe'
 $form = New-Object Windows.Forms.Form
 $form.Text = 'Super Mario Land Recomp | Compilador portable'
 $form.StartPosition = 'CenterScreen'
@@ -33,13 +34,13 @@ function Button($text,$x,$y,$w,$h) {
 $heading = Label 'NATIVE 160  /  COMPILADOR' 18 12 700 36
 $heading.Font = New-Object Drawing.Font('Segoe UI',19,[Drawing.FontStyle]::Bold)
 $heading.ForeColor = [Drawing.Color]::FromArgb(25,48,70)
-$sub = Label 'AOT hibrida estable  |  Win32 x86  |  160 x 144 internos | Escalado adaptable' 20 51 700 25
+$sub = Label 'AOT hibrida  |  Win32 x86  |  160 x 144 internos | Escalado adaptable' 20 51 700 25
 $sub.ForeColor = [Drawing.Color]::FromArgb(80,95,110)
 $null = Label 'Juego a compilar' 20 91 300 22
 $null = Label 'Procesos simultaneos' 400 91 200 22
 $game = New-Object Windows.Forms.ComboBox
 $game.DropDownStyle = 'DropDownList'; $game.SetBounds(20,116,358,30)
-[void]$game.Items.AddRange(@('Ambos juegos','Super Mario Land (monocromatico)','Super Mario Land DX (color)'))
+[void]$game.Items.AddRange(@('Land 1 (ambas ediciones)','Super Mario Land (monocromatico)','Super Mario Land DX (color)','Super Mario Land 2 (experimental)','Coleccion (3 ediciones)'))
 $game.SelectedIndex = 0; $form.Controls.Add($game)
 $jobs = New-Object Windows.Forms.NumericUpDown
 $jobs.SetBounds(400,116,72,30); $jobs.Minimum=1; $jobs.Maximum=4; $jobs.Value=2; $form.Controls.Add($jobs)
@@ -60,11 +61,12 @@ $log.SetBounds(20,299,700,200); $log.Anchor = 'Top,Bottom,Left,Right'
 $log.Multiline=$true; $log.ReadOnly=$true; $log.ScrollBars='Both'; $log.WordWrap=$false
 $log.BackColor=[Drawing.Color]::FromArgb(24,34,46); $log.ForeColor=[Drawing.Color]::FromArgb(225,236,244)
 $log.Font = New-Object Drawing.Font('Consolas',9); $form.Controls.Add($log)
-$playMono = Button 'Jugar monocromatico' 20 512 210 36
-$playDX = Button 'Jugar DX' 242 512 150 36
+$playMono = Button 'Jugar Land 1' 20 512 116 36
+$playDX = Button 'Jugar DX' 144 512 116 36
+$playSML2 = Button 'Jugar Land 2' 268 512 129 36
 $cancel = Button 'Cancelar tarea' 405 512 120 36
 $copy = Button 'Copiar registro' 535 512 185 36
-foreach ($b in @($playMono,$playDX)) { $b.Anchor = 'Bottom,Left' }
+foreach ($b in @($playMono,$playDX,$playSML2)) { $b.Anchor = 'Bottom,Left' }
 $copy.Anchor = 'Bottom,Right'; $cancel.Anchor = 'Bottom,Left'
 function Refresh-Ready {
     $tools = Join-Path $root '.herramientas'
@@ -75,6 +77,7 @@ function Refresh-Ready {
     $cancel.Enabled = -not $idle
     $playMono.Enabled = $idle -and (Test-Path -LiteralPath $mono)
     $playDX.Enabled = $idle -and (Test-Path -LiteralPath $dx)
+    $playSML2.Enabled = $idle -and (Test-Path -LiteralPath $sml2)
     foreach ($control in @($build,$setup,$game,$jobs)) { $control.Enabled = $idle }
 }
 function Read-Shared($path) {
@@ -109,14 +112,17 @@ function Start-Worker([string]$action) {
         $script:logPath = Join-Path $logs ($stamp + '.log')
         $script:errPath = Join-Path $logs ($stamp + '.err.log')
         $script:operation = $action
-        $selected = @('both','mono','dx')[$game.SelectedIndex]
+        $selected = @('both','mono','dx','sml2','all')[$game.SelectedIndex]
         if ($action -eq 'build') {
-            if ($selected -in @('both','mono')) {
+            if ($selected -in @('both','mono','all')) {
                 if (-not (Import-Required 'sml_rev1.gb' 'Selecciona Super Mario Land World Rev 1 (1.1)' 'Game Boy (*.gb)|*.gb|Todos (*.*)|*.*')) { return }
             }
-            if ($selected -in @('both','dx') -and -not (Test-Path -LiteralPath (Join-Path $roms 'smldx.gbc'))) {
+            if ($selected -in @('both','dx','all') -and -not (Test-Path -LiteralPath (Join-Path $roms 'smldx.gbc'))) {
                 if (-not (Import-Required 'sml_v1.0.gb' 'Selecciona Super Mario Land World v1.0 para DX' 'Game Boy (*.gb)|*.gb|Todos (*.*)|*.*')) { return }
                 if (-not (Import-Required 'smldx.ips' 'Selecciona el IPS de Super Mario Land DX 2.0 (Toruzz)' 'IPS (*.ips)|*.ips|Todos (*.*)|*.*')) { return }
+            }
+            if ($selected -in @('sml2','all')) {
+                if (-not (Import-Required 'sml2.gb' 'Selecciona Super Mario Land 2: 6 Golden Coins (revision admitida)' 'Game Boy (*.gb)|*.gb|Todos (*.*)|*.*')) { return }
             }
         }
         $worker = Join-Path $PSScriptRoot 'worker.ps1'
@@ -133,6 +139,7 @@ $open.Add_Click({Start-Process explorer.exe -ArgumentList ('"'+$out+'"')})
 $logBtn.Add_Click({Start-Process explorer.exe -ArgumentList ('"'+$roms+'"')})
 $playMono.Add_Click({try { Start-Process -FilePath $mono -WorkingDirectory $out } catch { [void][Windows.Forms.MessageBox]::Show($_.ToString()) }})
 $playDX.Add_Click({try { Start-Process -FilePath $dx -WorkingDirectory $out } catch { [void][Windows.Forms.MessageBox]::Show($_.ToString()) }})
+$playSML2.Add_Click({try { Start-Process -FilePath $sml2 -WorkingDirectory $out } catch { [void][Windows.Forms.MessageBox]::Show($_.ToString()) }})
 $cancel.Add_Click({
     if ($null -ne $script:process -and -not $script:process.HasExited) {
         $answer = [Windows.Forms.MessageBox]::Show('Cancelar la tarea actual? Las herramientas incompletas se descargaran nuevamente.','Compilador','YesNo','Question')

@@ -7,6 +7,7 @@ PROJECT = ROOT / 'recomp/supermarioland-recomp-main'
 RECOMP = PROJECT / 'gbrecomp/recompiler'
 INPUT = ROOT / 'roms'
 WORK = ROOT / 'build/local'
+SML2_SHA = 'bba408539ecbf8d322324956d859bc86e2a9977b'
 MONO_SHA = '418203621b887caa090215d97e3f509b79affd3e'
 BASE_SHA = '3a4ddb39b234a67ffb361ee7abc3d23e0a8b1c89'
 DX_SHA = 'e33874064bba13f8871a8bfe8e5c695ab2e49580'
@@ -53,6 +54,11 @@ def read_checked(path, expected, algorithm='sha1'):
 def get_rom(game):
     if game == 'mono':
         return read_checked(INPUT/'sml_rev1.gb', MONO_SHA)
+    if game == 'sml2':
+        data = read_checked(INPUT/'sml2.gb', SML2_SHA)
+        if len(data)!=524288 or tuple(data[i] for i in (0x147,0x148,0x149))!=(3,4,2):
+            raise ValueError('Se esperaba Super Mario Land 2 DMG/MBC1, 512 KiB ROM y 8 KiB RAM.')
+        return data
     patched = INPUT/'smldx.gbc'
     if patched.is_file():
         data = read_checked(patched, DX_SHA)
@@ -96,7 +102,7 @@ def host_tool():
 
 def prepare(game, data):
     tool = host_tool()
-    dest = PROJECT/('generated' if game=='mono' else 'generated_dx')
+    dest = PROJECT/({'mono':'generated','dx':'generated_dx','sml2':'generated_sml2'}[game])
     aot = ROOT/'aot'/f'{game}.c'
     trace = ROOT/'aot'/f'{game}.trace'
     interpreter = PROJECT/'gbrecomp/runtime/src/interpreter.c'
@@ -106,7 +112,7 @@ def prepare(game, data):
         print(f'{game}: codigo generado local actualizado.',flush=True); return
     print(f'{game}: generando C y tablas AOT desde la ROM validada...',flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as d:
-        d=Path(d); rom=d/('rom.gb' if game=='mono' else 'rom.gbc'); rom.write_bytes(data); gen=d/'gen'
+        d=Path(d); rom=d/('rom.gbc' if game=='dx' else 'rom.gb'); rom.write_bytes(data); gen=d/'gen'
         run([tool,rom.relative_to(ROOT),'-o',gen.relative_to(ROOT),'--no-comments'])
         dest.mkdir(parents=True,exist_ok=True)
         for name in ('rom.c','rom.h','rom_rom.c'):
@@ -116,9 +122,9 @@ def prepare(game, data):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--game',choices=['mono','dx','both'],default='both')
+    parser.add_argument('--game',choices=['mono','dx','sml2','both','all'],default='both')
     args=parser.parse_args()
-    games=('mono','dx') if args.game=='both' else (args.game,)
+    games={'both':('mono','dx'),'all':('mono','dx','sml2')}.get(args.game,(args.game,))
     # Validate every requested input before any compilation.
     inputs={game:get_rom(game) for game in games}
     for game,data in inputs.items(): prepare(game,data)

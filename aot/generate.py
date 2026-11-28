@@ -8,6 +8,11 @@ from pathlib import Path
 import re, sys, collections, hashlib
 ROOT=Path(__file__).resolve().parents[1]
 R=ROOT/'recomp/supermarioland-recomp-main/gbrecomp/runtime/src/interpreter.c'
+RAM_KEY_BASE = 0x800000  # beyond every supported cartridge ROM offset
+
+def dispatch_type(count):
+    return 'uint16_t' if count < 65536 else 'uint32_t'
+
 def load_ops():
     s=R.read_text(); a=s.index('        switch (opcode) {'); b=s.index('            default:',a); body=s[a:b]
     pattern=r'^            (?:case 0x[0-9A-Fa-f]{2}:\s*)+'
@@ -30,9 +35,10 @@ def main():
     if len(sys.argv)<2:sys.exit('usage: generate.py output.c [local_trace.txt ...]')
     ops,helpers=load_ops(); mapping=collections.defaultdict(set); skipped=0; rejected=0
     game=Path(sys.argv[1]).stem
-    if game not in ('dx','mono'):sys.exit('output must be dx.c or mono.c')
-    g=ROOT/'recomp/supermarioland-recomp-main'/('generated_dx' if game=='dx' else 'generated')/'rom_rom.c'
+    if game not in ('dx','mono','sml2'):sys.exit('output must be dx.c, mono.c or sml2.c')
+    g=ROOT/'recomp/supermarioland-recomp-main'/({'mono':'generated','dx':'generated_dx','sml2':'generated_sml2'}[game])/'rom_rom.c'
     rom=bytes(int(x,16) for x in re.findall(r'0x([0-9a-fA-F]{2})\b',g.read_text()))
+    if len(rom)>RAM_KEY_BASE: raise ValueError('ROM exceeds AOT address space')
     digest=hashlib.sha256(rom).hexdigest()
     for filename in sys.argv[2:]:
         for line in Path(filename).read_text().splitlines():
@@ -41,7 +47,7 @@ def main():
             if halt:skipped+=1;continue
             code=ops[op]; n=3 if 'READ16(ctx)' in code else 2 if 'READ8(ctx)' in code or op==0x10 else 1
             # STOP padding isn't used by the original implementation, still guard it in RAM.
-            bytes_=tuple([op,b,c][:n]); key=bank*0x4000+(pc&0x3fff) if pc<0x8000 else 0x40000+pc
+            bytes_=tuple([op,b,c][:n]); key=bank*0x4000+(pc&0x3fff) if pc<0x8000 else RAM_KEY_BASE+pc
             if pc<0x8000 and ((pc&0x3fff)+n>0x4000 or tuple(rom[key:key+n])!=bytes_):
                 rejected+=1;continue  # transient bus reads or cross-bank fetches are not immutable code
             if pc>=0x8000 and not (0xa000<=pc<0xe000 or 0xff80<=pc<=0xfffe):
@@ -57,33 +63,32 @@ def main():
         if (k&0x3fff)+n<=0x4000:
             mapping[k].add(tuple(rom[k:k+n]))
     for k,v in mapping.items():
-        if k<0x40000 and len(v)!=1:raise ValueError(f'conflicting ROM instructions {k:x}: {v}')
+        if k<RAM_KEY_BASE and len(v)!=1:raise ValueError(f'conflicting ROM instructions {k:x}: {v}')
     groups=collections.defaultdict(list)
     for k,v in mapping.items():
-        if k<0x40000:groups[next(iter(v))].append(k)
+        if k<RAM_KEY_BASE:groups[next(iter(v))].append(k)
     # Intern identical translated instruction bodies. This keeps address dispatch
     # compact even when every offset of the ROM is covered. No runtime ROM opcode
     # decode: the table is indexed by immutable physical ROM address.
     ordered=sorted(groups.items())
-    assert len(ordered)<65535
     lookup=[0]*len(rom)
     for i,(data,keys) in enumerate(ordered,1):
         for k in keys:lookup[k]=i
-    table=['static const uint16_t rom_dispatch[] = {']
+    table=[f'static const {dispatch_type(len(ordered))} rom_dispatch[] = {{']
     for i in range(0,len(lookup),24):table.append(','.join(map(str,lookup[i:i+24]))+',')
     table.append('};')
     def emit_instr(data):
         op=data[0];b=data[1] if len(data)>1 else 0;c=data[2] if len(data)>2 else 0
         code=ops[op].replace('READ16(ctx)',f'(ctx->pc += 2, 0x{b+c*256:04x}u)').replace('READ8(ctx)',f'(ctx->pc++, 0x{b:02x}u)')
         return f'{{ const uint8_t opcode=0x{op:02x}; uint8_t cycles=OPCODE_CYCLES[0x{op:02x}], extra_cycles=0; ctx->pc++; do {{ {code} }} while(0); gb_tick(ctx, cycles+extra_cycles); }}'
-    out=['/* Generated AOT: exhaustive within-bank ROM offsets + guarded RAM sites. */',f'/* ROM SHA256: {digest} */','#include "gbrt.h"','#include "gbrt_debug.h"','#include <stdlib.h>',helpers,*table,
+    out=['/* Generated AOT: exhaustive within-bank ROM offsets + guarded RAM sites. */',f'/* ROM SHA256: {digest} */','#include "gbrt.h"','#include "gbrt_debug.h"','#include <stdlib.h>',f'#define RAM_KEY_BASE 0x{RAM_KEY_BASE:x}u',helpers,*table,
          '#ifdef GB_AOT_STRICT','extern void gb_aot_missing(GBContext*,uint16_t);','#else','static void gb_aot_missing(GBContext* ctx,uint16_t addr){gb_interpret(ctx,addr);}','#endif',
          '#ifdef GB_AOT_COUNT','unsigned long long gb_aot_hits,gb_aot_misses;','#define HIT() (++gb_aot_hits)','#define MISS() (++gb_aot_misses)','#else','#define HIT() ((void)0)','#define MISS() ((void)0)','#endif',
-         'void gb_aot_execute(GBContext* ctx,uint16_t addr){','ctx->pc=addr; gbrt_log_trace(ctx,addr<0x4000?0:ctx->rom_bank,addr);','while(!ctx->stopped){','uint16_t pc=ctx->pc;','if(ctx->halt_bug)goto missing;','/* Bus restrictions and bank mapping must not be bypassed by AOT. */','if(pc<0x8000 && ctx->dma.active)goto missing;','if(pc<0x4000 && ctx->mbc_type>=1 && ctx->mbc_type<=3 && ctx->mbc_mode==1 && ctx->rom_bank_upper)goto missing;','if(pc>=0xe000 && pc<0xfe00){pc-=0x2000;ctx->pc=pc;}','/* Preserve the DMG legacy DMA shortcut, not used by DX. */','if(ctx->model==GB_MODEL_DMG && pc>=0xff80 && pc<=0xfffe && gb_read8(ctx,pc)==0xe0 && gb_read8(ctx,pc+1)==0x46){HIT();gb_write8(ctx,0xff46,ctx->a);gb_ret(ctx);return;}','uint32_t key=pc<0x4000?pc:pc<0x8000?(uint32_t)ctx->rom_bank*0x4000+(pc&0x3fff):0x40000u+pc;','if(pc<0x8000){if(key>=sizeof(rom_dispatch)/sizeof(rom_dispatch[0]))goto missing;key=rom_dispatch[key];if(!key)goto missing;}','switch(key){']
+         'void gb_aot_execute(GBContext* ctx,uint16_t addr){','ctx->pc=addr; gbrt_log_trace(ctx,addr<0x4000?0:ctx->rom_bank,addr);','while(!ctx->stopped){','uint16_t pc=ctx->pc;','if(ctx->halt_bug)goto missing;','/* Bus restrictions and bank mapping must not be bypassed by AOT. */','if(pc<0x8000 && ctx->dma.active)goto missing;','if(pc<0x4000 && ctx->mbc_type>=1 && ctx->mbc_type<=3 && ctx->mbc_mode==1 && ctx->rom_bank_upper)goto missing;','if(pc>=0xe000 && pc<0xfe00){pc-=0x2000;ctx->pc=pc;}','/* Preserve the DMG legacy DMA shortcut, not used by DX. */','#ifndef SML2','if(ctx->model==GB_MODEL_DMG && pc>=0xff80 && pc<=0xfffe && gb_read8(ctx,pc)==0xe0 && gb_read8(ctx,pc+1)==0x46){HIT();gb_write8(ctx,0xff46,ctx->a);gb_ret(ctx);return;}','#endif','uint32_t key=pc<0x4000?pc:pc<0x8000?(uint32_t)ctx->rom_bank*0x4000+(pc&0x3fff):RAM_KEY_BASE+pc;','if(pc<0x8000){if(key>=sizeof(rom_dispatch)/sizeof(rom_dispatch[0]))goto missing;key=rom_dispatch[key];if(!key)goto missing;}','switch(key){']
     for i,(data,keys) in enumerate(ordered,1):
         out.append(f'case {i}: HIT();'+emit_instr(data)+'break;')
     for key,variants in sorted(mapping.items()):
-        if key<0x40000:continue
+        if key<RAM_KEY_BASE:continue
         out.append(f'case 0x{key:x}:')
         for data in sorted(variants):
             guard=' && '.join(f'gb_read8(ctx,pc+{i})==0x{v:02x}' for i,v in enumerate(data))

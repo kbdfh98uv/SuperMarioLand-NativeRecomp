@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--game',choices=['mono','dx','both'],default='both')
+    p.add_argument('--game',choices=['mono','dx','sml2','both','all'],default='both')
     p.add_argument('--jobs',type=int,choices=range(1,5),default=2)
     p.add_argument('--out-dir',type=Path,default=ROOT/'salida')
     a=p.parse_args()

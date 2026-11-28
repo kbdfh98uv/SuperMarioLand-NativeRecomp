@@ -1,6 +1,6 @@
 ﻿param(
     [ValidateSet('setup','build')][string]$Action = 'build',
-    [ValidateSet('mono','dx','both')][string]$Game = 'both',
+    [ValidateSet('mono','dx','sml2','both','all')][string]$Game = 'both',
     [ValidateRange(1,4)][int]$Jobs = 2
 )
 $ErrorActionPreference = 'Stop'
