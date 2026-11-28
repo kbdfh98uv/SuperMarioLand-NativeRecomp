@@ -128,6 +128,8 @@ jobs:
           Get-Content compilador/dependencias.json -Raw | ConvertFrom-Json | Out-Null
       - name: Private input ZIP importer (synthetic files)
         run: python stability/test-importar-roms.py
+      - name: Actual GDI DIB damage benchmark
+        run: python stability/benchmark-gdi.py
       - name: Build and launch Land 2 Win32 frontends with synthetic cartridges
         shell: powershell
         run: |

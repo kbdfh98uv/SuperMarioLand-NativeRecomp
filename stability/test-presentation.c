@@ -28,5 +28,25 @@ int main(void){
   int diff=v.w*9-v.h*10;assert(diff>-10&&diff<10);
   v=viewport_for(w,h,true);assert(v.x==0&&v.y==0&&v.w==w&&v.h==h);
  }
+ Viewport v=viewport_for(1920,1080,false);
+ Viewport l={0,0,v.x,1080},r={v.x+v.w,0,1920-v.x-v.w,1080};
+ assert(!viewport_intersection(v,l).w&&!viewport_intersection(v,r).w);
+ assert((1920*1080-v.w*v.h)==777600);
+ Viewport expose={350,10,20,100};
+ Viewport q=viewport_intersection(expose,l);
+ assert(q.x==350&&q.y==10&&q.w==10&&q.h==100);
+ q=viewport_intersection(expose,v);
+ assert(q.x==360&&q.y==10&&q.w==10&&q.h==100);
+ /* Pixel-exact partition for all sizes and arbitrary dirty rectangles. */
+ for(int w=1;w<100;w+=3)for(int ht=1;ht<100;ht+=7){
+  Viewport v=viewport_for(w,ht,false);
+  Viewport regions[5]={v,{0,0,w,v.y},{0,v.y+v.h,w,ht-v.y-v.h},
+      {0,v.y,v.x,v.h},{v.x+v.w,v.y,w-v.x-v.w,v.h}};
+  for(int x=0;x<w;x+=5)for(int y=0;y<ht;y+=5){
+   Viewport dirty={x,y,(w-x+1)/2,(ht-y+1)/2};int area=0;
+   for(unsigned i=0;i<5;i++){Viewport k=viewport_intersection(dirty,regions[i]);area+=k.w*k.h;}
+   assert(area==dirty.w*dirty.h);
+  }
+ }
  return 0;
 }

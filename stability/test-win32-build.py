@@ -21,6 +21,10 @@ def launch_check(exe, cwd):
     u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    u.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    u.IsIconic.argtypes = [wintypes.HWND]
+    u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     k.CreateFileW.argtypes = [wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,
                               wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
     k.CreateFileW.restype = wintypes.HANDLE
@@ -58,6 +62,29 @@ def launch_check(exe, cwd):
             k.CloseHandle(h)
             raise AssertionError('Save lock was not exclusive')
         assert ctypes.get_last_error() == 32
+        # Exercise a non-native aspect ratio, pause/resume and minimize/restore.
+        def wait_window(predicate, description):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                assert child.poll() is None
+                if predicate(): return
+                time.sleep(.05)
+            raise AssertionError(description)
+        def resized():
+            rect = wintypes.RECT()
+            return u.GetWindowRect(windows[0],ctypes.byref(rect)) and rect.right-rect.left == 720 and rect.bottom-rect.top == 430
+        # Cross-thread window requests must not block the CI process indefinitely.
+        assert u.SetWindowPos(windows[0],None,0,0,720,430,0x4014)
+        wait_window(resized,'Window resize did not complete')
+        assert u.PostMessageW(windows[0],0x111,100,0)
+        time.sleep(.2)
+        assert u.ShowWindowAsync(windows[0],6)
+        wait_window(lambda: u.IsIconic(windows[0]),'Window did not minimize')
+        assert u.ShowWindowAsync(windows[0],9)
+        wait_window(lambda: not u.IsIconic(windows[0]),'Window did not restore')
+        assert u.PostMessageW(windows[0],0x111,100,0)
+        time.sleep(.2)
+        assert child.poll() is None
         # Toggle mute through the real frontend, then close cleanly.
         assert u.PostMessageW(windows[0],0x111,102,0)
         assert u.PostMessageW(windows[0],0x10,0,0)
