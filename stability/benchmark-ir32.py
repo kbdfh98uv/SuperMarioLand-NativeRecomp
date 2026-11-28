@@ -38,7 +38,8 @@ def count_dump(path):
     events=re.search(r'^events:\s+(.+)$',data,re.M)
     summary=re.search(r'^summary:\s+(.+)$',data,re.M)
     if not events or not summary:raise ValueError(f'Incomplete Callgrind dump: {path}')
-    values=dict(zip(events[1].split(),map(int,summary[1].split())))
+    names=events[1].split(); totals=list(map(int,summary[1].split()))
+    values=dict(zip(names,totals+[0]*(len(names)-len(totals))))
     if values.get('Ir',0)<=0:raise ValueError(f'No dynamic instructions in {path}')
     for key in ('Bc','Bcm','Bi','Bim','I1mr','D1mr','D1mw'):
         if key not in values:raise ValueError(f'Missing event {key} in {path}')
@@ -95,34 +96,7 @@ def main():
                 text_size=int(re.search(r'^\.text\s+(\d+)',sections,re.M)[1]);sizes[name]=text_size
                 symbols=run(['nm',exe],root,capture_output=True,text=True).stdout
                 for symbol in ('__wrap_memcpy','__wrap_memset','__wrap_memcmp'):
-                    if not re.search(r'\b[Tt]\s+'+symbol+r'
-                for phase in ('new','resume'):
-                    result=run([exe,phase,save],root,capture_output=True,timeout=60)
-                    assert len(result.stdout.splitlines())==(60 if a.synthetic else 1500)
-                    actual.append((result.stdout,save.read_bytes()))
-                if expected is None:expected=actual
-                if actual!=expected:raise SystemExit(f'{game}/{name}: video/audio/SRAM mismatch')
-                count={}
-                for j,phase in enumerate(('new','resume')):
-                    log=Path(str(prefix)+'-'+phase+'.callgrind')
-                    result=run(['valgrind','--tool=callgrind','--instr-atstart=no','--error-exitcode=99',
-                        '--cache-sim=yes','--branch-sim=yes',f'--I1={a.cache_kib*1024},4,16',f'--D1={a.cache_kib*1024},4,16','--LL=262144,4,16',
-                        *(['--dump-instr=yes','--collect-jumps=yes','--compress-pos=no','--compress-strings=no'] if a.trace_dir else []),
-                        '--callgrind-out-file='+str(log),exe,phase,save,'--timing'],root,
-                        capture_output=True,text=True,timeout=300)
-                    if save.read_bytes()!=expected[j][1]:raise SystemExit('Timed SRAM mismatch')
-                    dump=Path(str(log)+'.1')
-                    for k,v in count_dump(dump).items():count[k]=count.get(k,0)+v
-                    if a.trace_dir:shutil.copyfile(dump,a.trace_dir/(prefix.name+'-'+phase+'.callgrind'))
-                counts[name]=count
-                print(game,name,'events',count,'text bytes',text_size,'file bytes',exe.stat().st_size,flush=True)
-            for name,value in counts.items():
-                delta=100*(value['Ir']/counts['normal']['Ir']-1)
-                # Synthetic success merely nominates a candidate for real-input measurement.
-                qualifies=delta<=-5 and sizes[name]<=sizes['normal'] and value['I1mr']<=counts['normal']['I1mr']*1.05
-                print(game,name,'Ir change (%)',delta,'screening threshold passed',qualifies,flush=True)
-if __name__=='__main__':main()
-,symbols,re.M):raise ValueError('Missing project CRT symbol '+symbol)
+                    if not any(line.split()[-2:]==['T',symbol] or line.split()[-2:]==['t',symbol] for line in symbols.splitlines()):raise ValueError('Missing project CRT symbol '+symbol)
                 if a.trace_dir:
                     with (a.trace_dir/(prefix.name+'.asm')).open('w') as asm:
                         run(['objdump','-d','--no-show-raw-insn',exe],root,stdout=asm)
