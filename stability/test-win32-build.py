@@ -21,6 +21,8 @@ def launch_check(exe, cwd):
     u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     k.CreateFileW.argtypes = [wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,
                               wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
     k.CreateFileW.restype = wintypes.HANDLE
@@ -58,6 +60,16 @@ def launch_check(exe, cwd):
             k.CloseHandle(h)
             raise AssertionError('Save lock was not exclusive')
         assert ctypes.get_last_error() == 32
+        # Exercise a non-native aspect ratio, pause/resume and minimize/restore.
+        assert u.SetWindowPos(windows[0],None,0,0,720,430,0x14)
+        assert u.PostMessageW(windows[0],0x111,100,0)
+        time.sleep(.2)
+        u.ShowWindow(windows[0],6)
+        time.sleep(.1)
+        u.ShowWindow(windows[0],9)
+        assert u.PostMessageW(windows[0],0x111,100,0)
+        time.sleep(.2)
+        assert child.poll() is None
         # Toggle mute through the real frontend, then close cleanly.
         assert u.PostMessageW(windows[0],0x111,102,0)
         assert u.PostMessageW(windows[0],0x10,0,0)

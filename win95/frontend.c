@@ -89,6 +89,13 @@ static void audio_reset(void){if(audio)waveOutReset(audio);remainder=0;priming=f
 static void audio_stop(void){if(!audio)return;waveOutReset(audio);for(U i=0;i<6;i++)if(hdr[i].flags&2)waveOutUnprepareHeader(audio,&hdr[i],sizeof hdr[i]);waveOutClose(audio);}
 static void audio_frame(const FrameClock*c){if(!audio||muted||!lead)return;unsigned queued=0;WAVEHDR *h=0;for(U i=0;i<6;i++){if(hdr[i].flags&16)queued++;else if(!h&&(hdr[i].flags&2))h=&hdr[i];}if(!h)return;if(!queued&&!priming&&lead>1)priming=waveOutPause(audio)==0;unsigned n=pcm_prepare((int16_t*)h->data,samples,c,&remainder,(!priming&&queued==1)?1:queued>=4?-1:0);if(n){h->length=n*4;if(!waveOutWrite(audio,h,sizeof *h)&&priming&&queued+1>=lead){if(!waveOutRestart(audio))priming=false;else audio_reset();}}}
 static void present(void){InvalidateRect(window,0,0);UpdateWindow(window);}
+static void present_frame(void){
+ RECT client;if(!GetClientRect(window,&client))return;
+ Viewport v=viewport_for(client.right,client.bottom,stretch);
+ if(v.w<=0||v.h<=0)return;
+ RECT damage={v.x,v.y,v.x+v.w,v.y+v.h};
+ InvalidateRect(window,&damage,0);UpdateWindow(window);
+}
 static void check(U id,bool on){CheckMenuItem(menu,id,on?8:0);}
 /* Dynamically resolved: no new mandatory DLL imports on Windows 95. */
 static void native_dpi(void){
@@ -136,17 +143,20 @@ static void toggle_fullscreen(void){
  }
  check(ID_FULLSCREEN,fullscreen);transitioning=false;present();
 }
-static void black_rect(H dc,int l,int t,int r,int b){
- if(r>l&&b>t){RECT rect={l,t,r,b};FillRect(dc,&rect,GetStockObject(4));}
+static void black_rect(H dc,Viewport dirty,int l,int t,int r,int b){
+ Viewport rect=viewport_intersection(dirty,(Viewport){l,t,r-l,b-t});
+ if(rect.w>0&&rect.h>0){RECT q={rect.x,rect.y,rect.x+rect.w,rect.y+rect.h};FillRect(dc,&q,GetStockObject(4));}
 }
-static void paint_game(H h,H dc){
+static void paint_game(H h,H dc,RECT damage){
  RECT c;if(!GetClientRect(h,&c))return;
  int w=c.right,hg=c.bottom;Viewport v=viewport_for(w,hg,stretch);
  if(!v.w||!v.h)return;
- /* Fill only the surrounding margins; never clear the picture before drawing. */
- black_rect(dc,0,0,w,v.y);black_rect(dc,0,v.y+v.h,w,hg);
- black_rect(dc,0,v.y,v.x,v.y+v.h);black_rect(dc,v.x+v.w,v.y,w,v.y+v.h);
- if(!FRAME_PIXELS){black_rect(dc,0,0,w,hg);return;}
+ Viewport dirty={damage.left,damage.top,damage.right-damage.left,damage.bottom-damage.top};
+ /* Exposure/resize may touch margins; routine frame invalidation does not. */
+ black_rect(dc,dirty,0,0,w,v.y);black_rect(dc,dirty,0,v.y+v.h,w,hg);
+ black_rect(dc,dirty,0,v.y,v.x,v.y+v.h);black_rect(dc,dirty,v.x+v.w,v.y,w,v.y+v.h);
+ if(!FRAME_PIXELS){black_rect(dc,dirty,0,0,w,hg);return;}
+ if(!viewport_intersection(dirty,v).w)return;
  if(v.w==GAME_WIDTH&&v.h==GAME_HEIGHT)
   SetDIBitsToDevice(dc,v.x,v.y,GAME_WIDTH,GAME_HEIGHT,0,0,0,GAME_HEIGHT,FRAME_PIXELS,&bitmap,0);
  else {
@@ -157,7 +167,7 @@ static void paint_game(H h,H dc){
 static void set_stretch(bool on){stretch=on;check(ID_ASPECT,!stretch);check(ID_STRETCH,stretch);present();}
 static void command(U id){switch(id){case ID_PAUSE:paused=!paused;check(id,paused);audio_reset();break;case ID_RESET:game_start();paused=false;check(ID_PAUSE,false);audio_reset();present();break;case ID_MUTE:muted=!muted;check(id,muted);audio_reset();break;case ID_LIGHT:light=!light;game_set_light_mode(light);check(id,light);break;case ID_STATS:stats=!stats;check(id,stats);stats_reset();break;case ID_GAMEPAD:gamepad=!gamepad;check(id,gamepad);pad_id=-1;pad_retry=timeGetTime()-1000;break;case ID_FULLSCREEN:toggle_fullscreen();break;case ID_ASPECT:set_stretch(false);break;case ID_STRETCH:set_stretch(true);break;case ID_HELP:audio_reset();MessageBoxA(window,"Flechas: moverse\nX: A (saltar)\nZ: B (correr/disparar)\nEnter: Start\nMayus: Select\nP o Esc: pausa\nF2: modo ligero\nF3: original 10:9 / estirar\nF4: FPS\nMando: botones 1/2 A/B, 3/4 Select/Start\nF11: pantalla completa","Controles",0);break;}reset=true;}
 static U key(U k){switch(k){case 0x25:return PAD_LEFT;case 0x26:return PAD_UP;case 0x27:return PAD_RIGHT;case 0x28:return PAD_DOWN;case 'X':return PAD_A;case 'Z':return PAD_B;case 13:return PAD_START;case 16:return PAD_SELECT;default:return 0;}}
-static L WINAPI proc(H h,U msg,U wp,L lp){switch(msg){case 15:{PAINT p;H dc=BeginPaint(h,&p);paint_game(h,dc);EndPaint(h,&p);return 0;}
+static L WINAPI proc(H h,U msg,U wp,L lp){switch(msg){case 15:{PAINT p;H dc=BeginPaint(h,&p);paint_game(h,dc,p.rect);EndPaint(h,&p);return 0;}
 case 0x14:return 1; /* paint_game covers the entire client area */
 case 0x02e0:{if(!fullscreen&&!transitioning){RECT *suggested=(RECT*)lp;RECT r=outer_rect(wp&0xffff,client_width,client_height);SetWindowPos(h,0,suggested->left,suggested->top,r.right-r.left,r.bottom-r.top,0x14);}return 0;}
 case 5:mini=wp==1;reset=true;if(mini){buttons=0;audio_reset();}else if(!fullscreen&&!transitioning){RECT c;if(GetClientRect(h,&c)){client_width=c.right;client_height=c.bottom;}}InvalidateRect(h,0,0);return 0;
@@ -256,7 +266,7 @@ game_set_light_mode(light);
  bar=CreateMenu();menu=CreatePopupMenu();AppendMenuA(menu,0,ID_PAUSE,"&Pausa\tP / Esc");AppendMenuA(menu,0,ID_RESET,"&Reiniciar");AppendMenuA(menu,muted?8:0,ID_MUTE,"&Silenciar");AppendMenuA(menu,light?8:0,ID_LIGHT,"Modo &ligero\tF2");AppendMenuA(bar,0x10,(U)menu,"&Juego");AppendMenuA(menu,0,ID_FULLSCREEN,"Pantalla &completa\tF11");AppendMenuA(menu,stretch?0:8,ID_ASPECT,"Proporcion &original 10:9\tF3");AppendMenuA(menu,stretch?8:0,ID_STRETCH,"&Estirar a todo el espacio\tF3");AppendMenuA(menu,0,ID_STATS,"&FPS\tF4");AppendMenuA(menu,8,ID_GAMEPAD,"&Mando");AppendMenuA(menu,0,ID_HELP,"&Controles");int initial_w=client_width,initial_h=client_height;RECT r=outer_rect(0,initial_w,initial_h);window=CreateWindowExA(0,wc.name,title,STYLE,(int)0x80000000,(int)0x80000000,r.right-r.left,r.bottom-r.top,0,bar,instance,0);if(!window)return 3;
  /* Correct non-client sizing even if a theme/DPI changed the menu metrics. */
  RECT client,wr; if(GetClientRect(window,&client)&&GetWindowRect(window,&wr))SetWindowPos(window,0,0,0,wr.right-wr.left+initial_w-client.right,wr.bottom-wr.top+initial_h-client.bottom,0x16);
- present();ShowWindow(window,1);audio_start();bool fine=timeBeginPeriod(1)==0;FrameClock clock={.frequency=1000000};D last_save=timeGetTime();
- for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,0xbf);continue;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);if(stats)stats_reset();reset=false;}if(t>=clock.deadline){bool drawn=game_frame(buttons|joystick(),(!muted&&audio&&lead)?samples:NULL);if(drawn)present();stats_frame(drawn);audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,0xbf);}}
+ present();ShowWindow(window,1);audio_start();bool fine=timeBeginPeriod(1)==0, timer_active=true;FrameClock clock={.frequency=1000000};D last_save=timeGetTime();
+ for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){if(timer_active){if(fine)timeEndPeriod(1);fine=false;timer_active=false;}reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,0xbf);continue;}if(!timer_active){fine=timeBeginPeriod(1)==0;timer_active=true;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);if(stats)stats_reset();reset=false;}if(t>=clock.deadline){bool drawn=game_frame(buttons|joystick(),(!muted&&audio&&lead)?samples:NULL);if(drawn)present_frame();stats_frame(drawn);audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,0xbf);}}
  done:if(fine)timeEndPeriod(1);audio_stop();bool saved=store_save();options_store();unlock_save();game_stop();if(!saved){MessageBoxA(0,"No se pudo guardar la partida. Revisa el espacio y los permisos de la carpeta. La copia anterior se conserva cuando es posible.",title,16);return 4;}return 0;}
 void entry(void){exit(run());}

@@ -112,3 +112,7 @@ python compilar.py --game all --small-aot --out-dir salida-small
 python3 linux/build.py --game all --small-aot --out-dir salida-linux-small
 python3 stability/benchmark-lto.py --game both --small-aot --runs 7
 ```
+
+## Phase 5 — Win32 presentation candidate
+
+Routine drawn frames invalidate only the current game viewport. Full invalidation remains for resize, fullscreen, aspect changes and reset; WM_PAINT fills only intersections between dirty bounds and black margins and skips the image blit for margin-only damage. This preserves 10:9/stretch and nearest-neighbor output. At 1920x1080, the viewport is 1200x1080 and 777,600 surrounding pixels are no longer explicitly filled each ordinary frame (37.5% of the client pixel area). The dirty-region partition test checks exact coverage of arbitrary exposed rectangles. The Win32 smoke test adds resize, pause/resume and minimize/restore. The 1 ms timer request is balanced on pause/minimize transitions; game clock and sampling are unchanged. Actual DIB-backed memory DC benchmark in CI compares pixel-identical output and CPU time; it does not certify hardware GDI speed. Results pending.

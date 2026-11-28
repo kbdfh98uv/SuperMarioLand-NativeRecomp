@@ -12,4 +12,12 @@ static Viewport viewport_for(int w,int h,bool stretch){
  if(gh<1)gh=1;
  return (Viewport){(w-gw)/2,(h-gh)/2,gw,gh};
 }
+/* Intersection in client coordinates. An empty rectangle has both dimensions 0. */
+static inline Viewport viewport_intersection(Viewport a,Viewport b){
+ int l=a.x>b.x?a.x:b.x,t=a.y>b.y?a.y:b.y;
+ int r=a.x+a.w<b.x+b.w?a.x+a.w:b.x+b.w;
+ int d=a.y+a.h<b.y+b.h?a.y+a.h:b.y+b.h;
+ if(r<=l||d<=t)return (Viewport){0,0,0,0};
+ return (Viewport){l,t,r-l,d-t};
+}
 #endif
