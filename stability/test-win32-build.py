@@ -80,7 +80,9 @@ def run(args, cwd):
     subprocess.run([str(x) for x in args], cwd=cwd, check=True)
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--land1', action='store_true', help='Build both Land 1 targets on a Linux host with Clang/LLD')
+parser.add_argument('--generate-only', type=Path, help='Export only synthetic Land 1 generated files for a Windows CI build')
 args = parser.parse_args()
+if args.generate_only and not args.land1: parser.error('--generate-only requires --land1')
 if args.land1 and os.name == 'nt': parser.error('--land1 is a Linux host check')
 games = ('mono','dx') if args.land1 else ('sml2','sml2dx')
 with tempfile.TemporaryDirectory(prefix='sml-win32-') as tmp:
@@ -117,6 +119,18 @@ for game,size,h in [('mono',65536,(0,1,1,0)),('dx',262144,(0xc0,0x1b,3,2))]:
     prepare(game,bytes(rom))
 """
     run([sys.executable, '-c', script], root)
+    if args.generate_only:
+        destination = args.generate_only.resolve()
+        for name in ('generated', 'generated_dx'):
+            relative = Path('recomp/supermarioland-recomp-main') / name
+            (destination/relative).mkdir(parents=True, exist_ok=True)
+            for filename in ('rom.c','rom.h','rom_rom.c'):
+                shutil.copyfile(root/relative/filename, destination/relative/filename)
+        (destination/'aot').mkdir(parents=True, exist_ok=True)
+        for game in games:
+            shutil.copyfile(root/'aot'/f'{game}.c', destination/'aot'/f'{game}.c')
+        print('Exported synthetic Land 1 build inputs only')
+        sys.exit(0)
     out = root/'out'
     for game in games:
         run([sys.executable, 'win95/build.py', '--game', game, '--jobs', '2', '--out-dir', out], root)

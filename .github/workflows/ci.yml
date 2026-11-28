@@ -67,15 +67,13 @@ jobs:
         run: CC=gcc sh stability/probar-sml2.sh
       - name: Synthetic large ROM AOT address separation
         run: python3 stability/test-aot-large-rom.py
-      - name: Cross-build both Land 1 Win32 frontends with synthetic cartridges
-        run: |
-          linker="$(command -v lld-link || command -v lld-link-18 || command -v lld-link-19 || command -v lld-link-20 || true)"
-          if [ -z "$linker" ]; then
-            sudo apt-get update
-            sudo apt-get install -y lld
-            linker="$(command -v lld-link)"
-          fi
-          CXX=g++ LLD_LINK="$linker" python3 stability/test-win32-build.py --land1
+      - name: Generate synthetic Land 1 code for Windows CI
+        run: CXX=g++ python3 stability/test-win32-build.py --land1 --generate-only /tmp/sml-land1-synthetic
+      - uses: actions/upload-artifact@v4
+        with:
+          name: land1-synthetic-build-inputs
+          path: /tmp/sml-land1-synthetic
+          retention-days: 1
       - name: Check that no private game inputs are tracked
         run: |
           python3 - <<'PY'
@@ -92,6 +90,7 @@ jobs:
           path: /tmp/native-collection-source.zip
           retention-days: 7
   windows-scripts:
+    needs: runtime
     name: Portable builder scripts (Windows)
     runs-on: windows-2022
     timeout-minutes: 10
@@ -115,6 +114,17 @@ jobs:
           $env:LLD_LINK = (Get-Command lld-link.exe).Source
           python stability/test-win32-build.py
           if ($LASTEXITCODE) { throw 'Synthetic Win32 build failed' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: land1-synthetic-build-inputs
+          path: .
+      - name: Build both Land 1 Win32 frontends with synthetic code
+        shell: powershell
+        run: |
+          $env:CLANG = (Get-Command clang.exe).Source
+          $env:LLD_LINK = (Get-Command lld-link.exe).Source
+          python win95/build.py --game both --jobs 2 --out-dir "$env:RUNNER_TEMP/land1-synthetic"
+          if ($LASTEXITCODE) { throw 'Land 1 synthetic Win32 build failed' }
       - name: Build and exercise the standalone Win32 selector
         shell: powershell
         run: ./stability/test-selector.ps1
