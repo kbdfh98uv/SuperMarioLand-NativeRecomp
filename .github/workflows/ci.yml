@@ -24,10 +24,10 @@ jobs:
         run: python3 stability/test-importar-roms.py
       - name: Synthetic CGB hardware tests (no game ROM)
         run: CC=gcc sh stability/probar-cgb.sh
-      - name: Differential CGB tile-span rendering
+      - name: Differential DMG and CGB tile-span rendering
         run: |
           R=recomp/supermarioland-recomp-main/gbrecomp/runtime
-          gcc -O2 -std=gnu11 -DSML_PPU_TEST -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ppu-spans.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-ppu-spans
+          gcc -O2 -fno-builtin -std=gnu11 -DSML_PPU_TEST -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ppu-spans.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-ppu-spans
           /tmp/sml-ppu-spans
       - name: CRT word primitives and APU mute equivalence
         run: |
