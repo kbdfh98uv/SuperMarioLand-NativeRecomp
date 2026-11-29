@@ -8,6 +8,7 @@ import shutil
 import subprocess as sp
 import tempfile
 from ir32_calls import report_calls
+from ir32_inline import make_header
 
 ROOT=Path(__file__).resolve().parents[1]
 REL=Path('recomp/supermarioland-recomp-main/gbrecomp/runtime')
@@ -58,6 +59,7 @@ def main():
     p.add_argument('--pc-hist',action='store_true',help='Print interpreted PC histogram in separate counted build; requires --guest-count')
     p.add_argument('--guest-count',action='store_true',help='Separate instrumented guest-opcode count pass, never included in Ir')
     p.add_argument('--build-metrics',action='store_true',help='Report serial build-stage elapsed time and peak child RSS using GNU time')
+    p.add_argument('--inline-experiment',action='store_true',help='Compare AOT-only ALU and fixed RAM inline candidates against normal/LTO')
     a=p.parse_args()
     if a.pc_hist and not a.guest_count:p.error('--pc-hist requires --guest-count')
     if a.build_metrics and not Path('/usr/bin/time').is_file():p.error('Install GNU time for --build-metrics')
@@ -85,11 +87,20 @@ def main():
             if a.synthetic:flags+=['-DSML_SYNTHETIC_REPLAY','-DSML_REPLAY_FRAMES=60']
             if game=='sml2':flags+=['-DSML_MONO','-DGB_INDEXED_DMG']
             modes={'normal':(R/'src/gbrt.c',[]),'lto':(R/'src/gbrt.c',['-flto']),'small':(R/'src/gbrt.c',['-DSML_AOT_SMALL'])}
+            if a.inline_experiment:
+                modes.pop('small')
+                for name in ('inline-alu','inline-memory','inline-both'):modes[name]=(R/'src/gbrt.c',[])
+                inline_header=t/'inline-helpers.h';make_header(R/'src/gbrt.c',inline_header)
             if a.runtime_variant:modes['runtime-variant']=(a.runtime_variant,[])
             expected=None;counts={};sizes={}
             crt=t/'crt-memory.o'
             run([*flags,'-I'+str(root/'win95'),'-c',root/'stability/ir32-crt.c','-o',crt],root)
             for name,(rt,extra) in modes.items():
+                aot_extra=[]
+                if name.startswith('inline-'):
+                    aot_extra=['-include',inline_header]
+                    if name in ('inline-alu','inline-both'):aot_extra+=['-DSML_INLINE_ALU']
+                    if name in ('inline-memory','inline-both'):aot_extra+=['-DSML_INLINE_MEMORY']
                 prefix=t/(game+'-'+name);obj=prefix.with_suffix('.o');ao=Path(str(prefix)+'-aot.o')
                 exe=prefix;save=prefix.with_suffix('.sav')
                 def build_stage(label,args):
@@ -101,7 +112,7 @@ def main():
                      'build/vendor/minigb_apu.c',g/'rom_rom.c',R/'src/hwtrace.c',R/'src/interpreter.c',R/'src/ppu.c']
                 link_options=[*linkflags,'-no-pie','-Wl,--gc-sections,--wrap=memcpy,--wrap=memset,--wrap=memcmp']
                 build_stage('runtime compile',[*flags,*extra,'-Dgb_interpret=gb_aot_execute','-c',rt,'-o',obj])
-                build_stage('AOT compile',[*flags,*extra,'-c',root/'aot'/f'{game}.c','-o',ao])
+                build_stage('AOT compile',[*flags,*extra,*aot_extra,'-c',root/'aot'/f'{game}.c','-o',ao])
                 build_stage('remaining sources + link',[*flags,*extra,*link_options,obj,ao,crt,*link_sources,'-o',exe])
                 hdr=exe.read_bytes()[:20]
                 assert hdr[:5]==b'\x7fELF\x01' and int.from_bytes(hdr[18:20],'little')==3,'Not ELF32 i386'
@@ -125,7 +136,7 @@ def main():
                 if a.guest_count:
                     counted=t/(prefix.name+'-counted');counted_aot=t/(prefix.name+'-counted.o')
                     # Never count host Ir with guest counter increments compiled in.
-                    run([*flags,*extra,'-DGB_AOT_COUNT','-c',root/'aot'/f'{game}.c','-o',counted_aot],root)
+                    run([*flags,*extra,*aot_extra,'-DGB_AOT_COUNT','-c',root/'aot'/f'{game}.c','-o',counted_aot],root)
                     run([*flags,*extra,'-DGB_AOT_COUNT',*(['-DGB_INTERP_PC_HIST'] if a.pc_hist else []),*link_options,obj,counted_aot,crt,*link_sources,'-o',counted],root)
                     count_save=t/(prefix.name+'-counted.sav')
                     for j,phase in enumerate(('new','resume')):
