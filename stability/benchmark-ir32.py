@@ -55,9 +55,11 @@ def main():
     p.add_argument('--compiler',default=os.environ.get('CC','clang'),help='Clang by default, GCC optional for sensitivity comparison')
     p.add_argument('--cache-kib',type=int,choices=[4,8,16],default=8,help='Separate simulated I1 and D1 size (not a unified 486 cache)')
     p.add_argument('--trace-dir',type=Path,help='Optional local raw instruction/jump profiles and disassembly; never upload private profiles')
+    p.add_argument('--pc-hist',action='store_true',help='Print interpreted PC histogram in separate counted build; requires --guest-count')
     p.add_argument('--guest-count',action='store_true',help='Separate instrumented guest-opcode count pass, never included in Ir')
     p.add_argument('--build-metrics',action='store_true',help='Report serial build-stage elapsed time and peak child RSS using GNU time')
     a=p.parse_args()
+    if a.pc_hist and not a.guest_count:p.error('--pc-hist requires --guest-count')
     if a.build_metrics and not Path('/usr/bin/time').is_file():p.error('Install GNU time for --build-metrics')
     if not shutil.which('valgrind'):p.error('Install valgrind and the 32-bit C runtime/debug symbols first.')
     if a.runtime_variant:a.runtime_variant=a.runtime_variant.resolve()
@@ -124,7 +126,7 @@ def main():
                     counted=t/(prefix.name+'-counted');counted_aot=t/(prefix.name+'-counted.o')
                     # Never count host Ir with guest counter increments compiled in.
                     run([*flags,*extra,'-DGB_AOT_COUNT','-c',root/'aot'/f'{game}.c','-o',counted_aot],root)
-                    run([*flags,*extra,'-DGB_AOT_COUNT',*link_options,obj,counted_aot,crt,*link_sources,'-o',counted],root)
+                    run([*flags,*extra,'-DGB_AOT_COUNT',*(['-DGB_INTERP_PC_HIST'] if a.pc_hist else []),*link_options,obj,counted_aot,crt,*link_sources,'-o',counted],root)
                     count_save=t/(prefix.name+'-counted.sav')
                     for j,phase in enumerate(('new','resume')):
                         result=run([counted,phase,count_save],root,capture_output=True,timeout=60)
@@ -133,6 +135,10 @@ def main():
                         if not match:raise SystemExit('Missing guest counts')
                         hits,misses,interpreted=map(int,match.groups())
                         guest_total+=hits+interpreted
+                        if a.pc_hist:
+                            hist=re.findall(rb'^PC ([0-9a-f]{4}) (\d+)$',result.stderr,re.M)
+                            if sum(int(n) for _,n in hist)!=interpreted:raise SystemExit('PC histogram sum mismatch')
+                            print(game,name,phase,'interpreted PC histogram',[(pc.decode(),int(n)) for pc,n in hist],flush=True)
                         print(game,name,phase,'AOT hits',hits,'fallback entries',misses,'interpreter opcodes',interpreted,flush=True)
                     if not guest_total:raise SystemExit('No guest opcodes counted')
                 count={}
