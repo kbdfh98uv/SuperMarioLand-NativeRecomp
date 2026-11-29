@@ -18,6 +18,8 @@ void game_export_save(uint8_t *data);
 bool game_start(void);
 void game_stop(void);
 void game_set_light_mode(bool enabled);
+/* Draw one in stride frames; all guest state and audio still advance. */
+void game_set_draw_stride(unsigned stride);
 /* audio may be NULL; APU state and guest timing are still advanced. */
 bool game_frame(uint8_t buttons, int16_t *audio);
 #ifdef SML_WIN_PROFILE

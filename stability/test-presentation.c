@@ -28,6 +28,14 @@ int main(void){
   int diff=v.w*9-v.h*10;assert(diff>-10&&diff<10);
   v=viewport_for(w,h,true);assert(v.x==0&&v.y==0&&v.w==w&&v.h==h);
  }
+ Viewport cap=viewport_capped(640,414,false,true);
+ assert(cap.x==160&&cap.y==63&&cap.w==320&&cap.h==288);
+ cap=viewport_capped(640,414,true,true);
+ assert(cap.x==160&&cap.y==63&&cap.w==320&&cap.h==288);
+ cap=viewport_capped(160,144,false,true);
+ assert(cap.x==0&&cap.y==0&&cap.w==160&&cap.h==144);
+ cap=viewport_capped(640,414,false,false);
+ assert(cap.w==460&&cap.h==414);
  Viewport v=viewport_for(1920,1080,false);
  Viewport l={0,0,v.x,1080},r={v.x+v.w,0,1920-v.x-v.w,1080};
  assert(!viewport_intersection(v,l).w&&!viewport_intersection(v,r).w);

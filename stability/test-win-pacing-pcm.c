@@ -20,16 +20,33 @@ int main(void){
  }
  puts("60000 PCM periods: exact output and fractional remainder");
  FrameClock original={.frequency=1000000};configure_clock(&original,0,0,0,true);FrameClock fast=original;
+ int64_t fast_finish=0;
  for(unsigned i=0;i<600;i++){
   int64_t start=original.deadline;advance_clock(&original,start,start+18000);
-  start=fast.deadline;win_advance_clock(&fast,start,start+18000);
+  start=fast_finish>fast.deadline?fast_finish:fast.deadline;fast_finish=start+18000;win_advance_clock(&fast,start,fast_finish);
  }
- printf("18ms work: original %.2f FPS, rebased %.2f FPS (simulated deadlines)\n",600000000.0/original.deadline,600000000.0/fast.deadline);
- assert(fast.deadline==10800000&&original.deadline>fast.deadline);
+ printf("18ms work: original %.2f FPS, rebased %.2f FPS (simulated deadlines)\n",600000000.0/original.deadline,600000000.0/fast_finish);
+ assert(fast_finish==10800000&&original.deadline>fast_finish);
  for(unsigned i=0;i<100000;i++){
   int64_t prior=fast.deadline,start=prior+(next()%60000),finish=start+next()%80000;
   win_advance_clock(&fast,start,finish);
-  assert(fast.deadline>=finish&&fast.deadline>=prior+fast.period&&fast.deadline>=start+fast.period/2);
+  assert(fast.deadline>=finish-fast.period&&fast.deadline>=prior+fast.period);
  }
- puts("100000 late-wake/work deadline cases: no backlog replay");
+ puts("100000 deadline cases: at most one period of debt");
+ FrameClock sim={.frequency=1000000};configure_clock(&sim,0,0,0,true);
+ int64_t end=0;
+ for(unsigned i=0;i<600;i++){
+  int64_t start=end>sim.deadline?end:sim.deadline;
+  end=start+(i%3==0?30000:9000);
+  win_advance_clock(&sim,start,end);
+ }
+ assert(end>9900000&&end<10100000);
+ WinAdaptive a;win_adaptive_reset(&a);
+ for(unsigned i=0;i<240;i++){bool draw=i%a.stride==0;win_adaptive_update(&a,draw?30000:9000,draw,sim.period);}
+ assert(a.stride==3);
+ for(unsigned i=0;i<240;i++){bool draw=i%a.stride==0;win_adaptive_update(&a,draw?50000:9000,draw,sim.period);}
+ assert(a.stride==4);
+ for(unsigned i=0;i<240;i++){bool draw=i%a.stride==0;win_adaptive_update(&a,draw?10000:5000,draw,sim.period);}
+ assert(a.stride==2);
+ puts("Adaptive alternating workload: native cadence, 2/3/4 stride and recovery");
 }

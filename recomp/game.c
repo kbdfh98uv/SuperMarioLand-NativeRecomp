@@ -35,7 +35,7 @@ static struct {
 static GBContext *const game = &machine.cpu;
 const uint8_t *game_shades;
 uint8_t g_joypad_buttons = 0xff, g_joypad_dpad = 0xff;
-static bool half_rate, draw_next;
+static unsigned draw_stride=1, draw_countdown;
 #ifdef SML_WIN_PROFILE
 uint32_t (*game_profile_now)(void);
 uint32_t game_profile_cpu,game_profile_apu;
@@ -79,7 +79,7 @@ bool game_start(void)
     game_shades = machine.ppu.framebuffer;
     game_rgb = machine.ppu.rgb_framebuffer;
     g_joypad_buttons = g_joypad_dpad = 0xff;
-    draw_next = true;
+    draw_countdown = 0;
     return true;
 }
 
@@ -89,10 +89,15 @@ void game_stop(void)
     game_rgb = NULL;
 }
 
+void game_set_draw_stride(unsigned stride)
+{
+    draw_stride = stride ? stride : 1;
+    draw_countdown = 0;
+}
+
 void game_set_light_mode(bool enabled)
 {
-    half_rate = enabled;
-    draw_next = true;
+    game_set_draw_stride(enabled ? 2 : 1);
 }
 
 bool game_frame(uint8_t buttons, int16_t *audio)
@@ -108,7 +113,7 @@ bool game_frame(uint8_t buttons, int16_t *audio)
     g_joypad_buttons = new_buttons;
     g_joypad_dpad = new_pad;
 
-    bool draw = draw_next;
+    bool draw = draw_countdown == 0;
     machine.ppu.skip_pixels = !draw;
 #ifdef SML_WIN_PROFILE
     uint32_t stamp=game_profile_now?game_profile_now():0;
@@ -125,7 +130,8 @@ bool game_frame(uint8_t buttons, int16_t *audio)
         audio[AUDIO_SAMPLES_TOTAL] = audio[AUDIO_SAMPLES_TOTAL - 2];
         audio[AUDIO_SAMPLES_TOTAL + 1] = audio[AUDIO_SAMPLES_TOTAL - 1];
     }
-    draw_next = !half_rate || !draw;
+    if (draw) draw_countdown = draw_stride - 1;
+    else --draw_countdown;
     return draw;
 }
 #ifdef SML_TEST_HOOKS

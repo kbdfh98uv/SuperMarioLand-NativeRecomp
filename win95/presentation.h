@@ -12,6 +12,14 @@ static Viewport viewport_for(int w,int h,bool stretch){
  if(gh<1)gh=1;
  return (Viewport){(w-gw)/2,(h-gh)/2,gw,gh};
 }
+/* Cap the viewport, not the window. */
+static inline Viewport viewport_capped(int w,int h,bool stretch,bool cap){
+ if(!cap||w<=0||h<=0)return viewport_for(w,h,stretch);
+ int cw=w>320?320:w,ch=h>288?288:h;
+ Viewport v=viewport_for(cw,ch,stretch);
+ v.x+=(w-cw)/2;v.y+=(h-ch)/2;
+ return v;
+}
 /* Intersection in client coordinates. An empty rectangle has both dimensions 0. */
 static inline Viewport viewport_intersection(Viewport a,Viewport b){
  int l=a.x>b.x?a.x:b.x,t=a.y>b.y?a.y:b.y;
