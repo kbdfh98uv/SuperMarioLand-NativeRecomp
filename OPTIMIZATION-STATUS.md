@@ -220,3 +220,29 @@ DMG: zero reads and writes to all four registers, all 3000 frames. DX: new/resum
 ### Selective AOT inlining experiment
 
 Separate experimental branch; no production runtime/default changes. --inline-experiment compares normal, LTO, AOT-only always-inline ALU (13 flat helpers extracted verbatim from gbrt.c), fixed-WRAM/HRAM read/write fast paths, and both. Header is injected only during AOT compilation; all other translation units use the unchanged runtime. HRAM accessible during DMA, fixed WRAM only when DMA inactive, all other addresses fall back to original functions. Existing independent guest count and video/audio/SRAM checks apply. This is a synthetic screening experiment, not evidence of real i486 performance. Real input locally: python3 stability/benchmark-ir32.py --inline-experiment --guest-count --build-metrics --function-report. Real-input acceptance unchanged. PR12 CI green; PR13 previous combined CI Linux jobs green, Windows pending when inspected.
+
+CI 46213539006 dynamic instruction-count job passed. Clang18 ELF32 i486, 120 synthetic frames (1053358 guest opcodes in every mode):
+| Edition/mode | Ir | .text bytes | I1mr |
+|---|---:|---:|---:|
+| DMG normal |167233364|26126|1714|
+| DMG LTO |146166794|25723|1384|
+| DMG ALU inline |164541464|26222|996|
+| DMG memory inline |148273208|26430|1432|
+| DMG both |143591648|26510|942|
+| CGB normal |199061192|26190|54378|
+| CGB LTO |176163766|25627|1898|
+| CGB ALU inline |194730736|26254|528|
+| CGB memory inline |179398806|26462|488|
+| CGB both |175185396|26542|474|
+Combined synthetic screening passes: Ir -14.14%/-11.99%, .text +1.47%/+1.34%. Memory-only also passes; ALU-only does not. These synthetic loops heavily favor fixed RAM, so no production acceptance. Real private Land2 replays on x86-64 Clang17 -O2 (3000 frames per mode, 7 rotated repetitions) all video/audio hashes and full SRAM match:
+| Edition/mode | CPU seconds min/median/max | ELF file bytes |
+|---|---|---:|
+| DMG normal |.253776/.256766/.274916|1731352|
+| DMG ALU |.252321/.258067/.265835|1735448|
+| DMG memory |.259110/.268390/.284940|1735504|
+| DMG both |.259737/.267357/.295871|1735504|
+| DX normal |.317218/.328458/.343154|3304216|
+| DX ALU |.319281/.321979/.340307|3308312|
+| DX memory |.321092/.323224/.525257|3308368|
+| DX both |.322013/.329268/.335143|3308368|
+No consistent speed win on host. Keep candidate separate until real 32-bit data. Independent differential test locally passed 1048576 binary ALU combinations (operands and carry), 1024 unary cases, 196608 randomized 16-bit/offset cases and 16642 memory read/write cases across fixed/banked WRAM, HRAM and boundary registers with DMA active/inactive. New 32-bit differential test CI required. PR13 combined CI 46213269872 all jobs passed, still draft. Next compare tick fast path by actual instruction count, not synthetic extrapolation. No production changes or private inputs published.
