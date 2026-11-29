@@ -55,6 +55,7 @@ void ppu_init(GBPPU* ppu) {
 }
 
 void ppu_reset(GBPPU* ppu) {
+    ppu->sprite_list_height=0;
     /* LCD Registers - post-bootrom state */
     ppu->lcdc = 0x91;  /* LCD on, BG on, tiles at 0x8000 */
     ppu->stat = 0x00;
@@ -288,30 +289,40 @@ static void draw_dmg_sprite_row(uint8_t *pixels, const uint8_t *bg_prio,
     }
 }
 
-/* Both models select the first ten sprites by Y, including those clipped in X. */
-static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* bg_prio) {
-    if (!(ppu->lcdc & LCDC_OBJ_ENABLE)) {
-        return;
-    }
-
-    uint8_t scanline = ppu->ly;
-    uint8_t sprite_height = (ppu->lcdc & LCDC_OBJ_SIZE) ? 16 : 8;
-    int fb_base = scanline * GB_SCREEN_WIDTH;
-    uint8_t *pixels = ppu->framebuffer + fb_base;
-
-    /* Find sprites on this scanline (max 10) */
-    int sprite_count = 0;
-    int sprites[10];
-
-    for (int i = 0; i < 40 && sprite_count < 10; i++) {
-        OAMEntry* sprite = (OAMEntry*)(ctx->oam + i * 4);
-        int sprite_y = sprite->y - 16;
-
-        if ((unsigned)(scanline - sprite_y) < sprite_height) {
-            sprites[sprite_count++] = i;
+/* The current renderer selects the first ten sprites in OAM order by Y. */
+static void rebuild_sprite_lists(GBPPU *ppu, const GBContext *ctx, unsigned height) {
+    memset(ppu->sprite_counts,0,sizeof ppu->sprite_counts);
+    for (unsigned i=0;i<40;i++) {
+        int first=(int)ctx->oam[i*4]-16, last=first+(int)height;
+        if(first<0)first=0;
+        if(last>144)last=144;
+        for(int y=first;y<last;y++) {
+            unsigned n=ppu->sprite_counts[y];
+            if(n<10){ppu->sprite_indices[y][n]=i;ppu->sprite_counts[y]=n+1;}
         }
     }
-
+    ppu->sprite_list_height=height;
+}
+static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* bg_prio, bool reference) {
+    if (!(ppu->lcdc & LCDC_OBJ_ENABLE)) return;
+    uint8_t scanline=ppu->ly;
+    uint8_t sprite_height=(ppu->lcdc & LCDC_OBJ_SIZE)?16:8;
+    int fb_base=scanline*GB_SCREEN_WIDTH;
+    uint8_t *pixels=ppu->framebuffer+fb_base;
+    int sprite_count=0;
+    uint8_t original[10];
+    const uint8_t *sprites;
+#ifdef SML_PPU_TEST
+    if(reference){
+        for(unsigned i=0;i<40 && sprite_count<10;i++)
+            if((unsigned)(scanline-((int)ctx->oam[i*4]-16))<sprite_height)original[sprite_count++]=i;
+        sprites=original;
+    }else
+#endif
+    {
+        if(ppu->sprite_list_height!=sprite_height)rebuild_sprite_lists(ppu,ctx,sprite_height);
+        sprite_count=ppu->sprite_counts[scanline]; sprites=ppu->sprite_indices[scanline];
+    }
     if (!sprite_count) return;
     /* CGB resolves sprite priority before background priority. */
     uint8_t claimed[GB_SCREEN_WIDTH];
@@ -510,7 +521,7 @@ static void draw_cgb_background(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
 void ppu_test_reference_scanline(GBPPU *ppu, GBContext *ctx) {
     uint8_t prio[GB_SCREEN_WIDTH];
     render_bg_scanline(ppu, ctx, prio);
-    render_sprites_scanline(ppu, ctx, prio);
+    render_sprites_scanline(ppu, ctx, prio, true);
 }
 #endif
 
@@ -585,7 +596,7 @@ static void draw_dmg_background_reference(GBPPU *ppu, GBContext *ctx, uint8_t *p
 void ppu_test_dmg_reference_scanline(GBPPU *ppu, GBContext *ctx) {
     uint8_t prio[GB_SCREEN_WIDTH];
     draw_dmg_background_reference(ppu, ctx, prio);
-    render_sprites_scanline(ppu, ctx, prio);
+    render_sprites_scanline(ppu, ctx, prio, true);
 }
 #endif
 
@@ -593,7 +604,7 @@ void ppu_render_scanline(GBPPU* ppu, GBContext* ctx) {
     uint8_t bg_prio[GB_SCREEN_WIDTH];
     if (ppu->cgb_mode) draw_cgb_background(ppu, ctx, bg_prio);
     else draw_dmg_background(ppu, ctx, bg_prio);
-    render_sprites_scanline(ppu, ctx, bg_prio);
+    render_sprites_scanline(ppu, ctx, bg_prio, false);
 }
 
 #ifndef GB_INDEXED_DMG
@@ -854,7 +865,9 @@ void ppu_write_register(GBPPU* ppu, GBContext* ctx, uint16_t addr, uint8_t value
             {
                 uint16_t src = value << 8;
                 for (int i = 0; i < OAM_SIZE; i++) {
-                    ctx->oam[i] = gb_read8(ctx, src + i);
+                    uint8_t next=gb_read8(ctx, src + i);
+                    if(!(i&3) && ctx->oam[i]!=next)ppu->sprite_list_height=0;
+                    ctx->oam[i]=next;
                 }
             }
             break;

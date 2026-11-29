@@ -227,3 +227,72 @@ Clang17 -O2 Xeon x86-64 pinned CPU3, nine alternating 3000-frame real replays pe
 - DMG normal .253346/.259847/.268793; deadline .276523/.282811/.296978 (+8.84% median).
 - DX normal .316338/.322441/.334013; deadline .339125/.341518/.371996 (+5.92% median).
 ELF file bytes 1731352 -> 1739712, 3304216 -> 3312576. Non-overlapping observed host ranges; the conservative candidate is slower. ELF32 synthetic tests and active-TIMA comparison requested before screening decision. Real 32-bit counts unavailable on local host. Do not infer full general scheduler impossible; broader safe bus/IRQ-aware invalidation might change balance. Keep this candidate isolated. No private code generated from ROMs, profiles or binaries tracked. Run python3 stability/benchmark-ir32.py --deadline-experiment --guest-count --build-metrics --function-report for local real-input 32-bit measurement.
+### Tick cold-path candidates (not a deadline scheduler)
+
+PRs #12/#13/#14 most recent completed CI runs 46210696000, 46213269872, 46213820951 all green. Their production acceptance remains blocked by real-input ELF32 instruction/cache measurements. This branch starts from unchanged main, not a stack of unaccepted candidates.
+
+New independent tick experiment: do not duplicate the full event-free test or defer observable state. Variant cold outlines RTC, OAM DMA and speed-switch countdown (noinline). Variant edge also outlines the existing TIMA edge loop, executing it only when a timer edge occurs. DIV, frame counters, PPU synchronization, interrupt checks and delayed EI keep their existing order and semantics. No production source changes. Each passed 200000 full-state comparisons on x86-64 using the old reference tick body and existing full-state comparator augmented with zero cycles, odd cycles outside DMA, pending sync, cycle wrap and long advances. New ELF32 test and two synthetic workloads: original ALU/fixed RAM loop and the same loop with TAC enabled at a 16-T-cycle period. No guest IRQ enabled in that latter synthetic loop. Run python3 stability/benchmark-ir32.py --tick-experiment --guest-count --build-metrics --function-report with private inputs for actual measurements. Use --synthetic --timer-workload for the active-TIMA screening case. Real acceptance and general deadline scheduler remain open. Do not sum synthetic improvements across branches.
+
+
+Real private Land 2 validation: same source blob 4b1fc4e9 as main, Clang17 -O2 pinned logical CPU 3, nine rotated 3000-frame measurements per edition/configuration; all 1500 new + 1500 resumed video/audio hashes and full SRAM identical. CPU seconds min/median/max:
+| Edition/mode | Seconds | ELF bytes |
+|---|---|---:|
+| DMG normal | .252731/.254736/.301464 |1731352|
+| DMG cold | .248353/.258720/.291363 |1731432|
+| DMG edge | .248411/.251761/.261368 |1731472|
+| DX normal | .316633/.320582/.331488 |3304216|
+| DX cold | .307485/.313626/.344214 |3304296|
+| DX edge | .306736/.314804/.331960 |3304336|
+Small mixed x86-64 effect: cold +1.56%/-2.17% CPU time, edge -1.17%/-1.80% (DMG/DX). Overlapping ranges; no consistent host performance decision. Candidate generator published blob 445d54ea9432a65128082f84b045b86d91ff90a7 matches tested local file. No private input or binary uploaded. Real 32-bit acceptance, Land1 block-code tests, and general deadline scheduler remain pending.
+### Selective AOT inlining experiment
+
+Separate experimental branch; no production runtime/default changes. --inline-experiment compares normal, LTO, AOT-only always-inline ALU (13 flat helpers extracted verbatim from gbrt.c), fixed-WRAM/HRAM read/write fast paths, and both. Header is injected only during AOT compilation; all other translation units use the unchanged runtime. HRAM accessible during DMA, fixed WRAM only when DMA inactive, all other addresses fall back to original functions. Existing independent guest count and video/audio/SRAM checks apply. This is a synthetic screening experiment, not evidence of real i486 performance. Real input locally: python3 stability/benchmark-ir32.py --inline-experiment --guest-count --build-metrics --function-report. Real-input acceptance unchanged. PR12 CI green; PR13 previous combined CI Linux jobs green, Windows pending when inspected.
+
+CI 46213539006 dynamic instruction-count job passed. Clang18 ELF32 i486, 120 synthetic frames (1053358 guest opcodes in every mode):
+| Edition/mode | Ir | .text bytes | I1mr |
+|---|---:|---:|---:|
+| DMG normal |167233364|26126|1714|
+| DMG LTO |146166794|25723|1384|
+| DMG ALU inline |164541464|26222|996|
+| DMG memory inline |148273208|26430|1432|
+| DMG both |143591648|26510|942|
+| CGB normal |199061192|26190|54378|
+| CGB LTO |176163766|25627|1898|
+| CGB ALU inline |194730736|26254|528|
+| CGB memory inline |179398806|26462|488|
+| CGB both |175185396|26542|474|
+Combined synthetic screening passes: Ir -14.14%/-11.99%, .text +1.47%/+1.34%. Memory-only also passes; ALU-only does not. These synthetic loops heavily favor fixed RAM, so no production acceptance. Real private Land2 replays on x86-64 Clang17 -O2 (3000 frames per mode, 7 rotated repetitions) all video/audio hashes and full SRAM match:
+| Edition/mode | CPU seconds min/median/max | ELF file bytes |
+|---|---|---:|
+| DMG normal |.253776/.256766/.274916|1731352|
+| DMG ALU |.252321/.258067/.265835|1735448|
+| DMG memory |.259110/.268390/.284940|1735504|
+| DMG both |.259737/.267357/.295871|1735504|
+| DX normal |.317218/.328458/.343154|3304216|
+| DX ALU |.319281/.321979/.340307|3308312|
+| DX memory |.321092/.323224/.525257|3308368|
+| DX both |.322013/.329268/.335143|3308368|
+No consistent speed win on host. Keep candidate separate until real 32-bit data. Independent differential test locally passed 1048576 binary ALU combinations (operands and carry), 1024 unary cases, 196608 randomized 16-bit/offset cases and 16642 memory read/write cases across fixed/banked WRAM, HRAM and boundary registers with DMA active/inactive. New 32-bit differential test CI required. PR13 combined CI 46213269872 all jobs passed, still draft. Next compare tick fast path by actual instruction count, not synthetic extrapolation. No production changes or private inputs published.
+### Candidate: cache sprite selection by scanline (not accepted yet)
+### CGB indexed hybrid candidate (experimental only)
+
+Separate source patch, applied by stability/benchmark-cgb-hybrid.py in a disposable directory. Do not apply to release sources: it changes the CGB framebuffer representation and display contract; existing Windows/Linux frontends have not been adapted. Before any effective palette write, materialize only pending indexed lines using the old colors. Track lines individually so skipped or partially rendered frames preserve historical RGB. When all 144 lines are valid under the current palette, expose the 8-bit surface (64 colors) and copy the palette; otherwise resolve remaining lines and present RGB. Keep existing RGB storage, plus approximately 404 bytes of PPU fields. No memory footprint reduction claimed. BG priority remains separate.
+
+Clang 17 -O2 pinned logical CPU 3 on Xeon x86-64. Independent baseline, indexed candidate and candidate forced RGB. 40,000 random and 1296 directed line tests plus 5760 line slots with palette changes/partial draws passed. Land 2 DX two 1500-frame replay phases, all hashes and full SRAM equal for each configuration. Land 1 DX all 24 level/reference cases (both variants) match independent reference and full SRAM. Land 2 DX: 2956 indexed / 44 RGB frames; Land 1 DX: 22165 indexed / 83 RGB frames summed across 24 independent replay processes.
+
+Hash-free CPU seconds, min/median/max (9 rotated repetitions Land 2 DX, 7 Land 1 DX, twelve variant-zero cases for timing):
+- Land 2 DX: original .338635/.343377/.350576; indexed .317239/.325148/.335608 (5.31% lower median); forced RGB .341048/.347559/.355301 (1.22% higher).
+- Land 1 DX: original 1.451/1.473/1.554; indexed 1.327/1.354/1.405 (8.08% lower); forced RGB 1.442/1.458/1.611 (1.02% lower).
+ELF file bytes normal/candidate 3304216/3308544 and 3986488/3990776. These engine-only timings exclude actual GDI/X11 display work and do not establish 32-bit Ir, old-device gains or memory savings.
+
+Run CC=clang python3 stability/benchmark-cgb-hybrid.py --self-test without ROMs; with locally prepared private generated sources, run --game both. The patch is anchored to fd13708 (pre-OAM-cache main); do not blindly apply to another runtime. New ROM-free Windows DIB experiment compares 8/32-bpp source at 320x288 and 640x480 into 8/16/32-bpp memory targets, 7 alternating repetitions of 300 frames, QPC and CPU medians/ranges, destination-equivalence check. No real display performance claim until measured. PR #12 OAM cache CI 46210696000 green but still separate, awaiting real 32-bit gate. Candidates not combined or adopted. No commercial inputs or generated files tracked.
+
+
+### Combined indexed CGB and OAM candidate, frontend adapter
+
+PR #12 and initial PR #13 both all-green (46210696000, 46212577790). GDI memory DC experiment, 300 presents per sample, seven alternating repeats, destination-equivalent pixels in all six combinations. QPC seconds normal/indexed: 320x288 8bpp .3551376/.0169033; 16bpp .1145987/.0183205; 32bpp .017482/.0154787; 640x480 8bpp .3629233/.0293821; 16bpp .1242582/.0336218; 32bpp .0543887/.0304627. This is a modern Windows memory target, not hardware display or Win95 timings. RGB palette conversion on low-depth memory surfaces may dominate; real presentation including palette updates still requires validation.
+
+Added incremental experimental patch, not applied to production. Combine exact OAM candidate with existing hybrid CGB patch. Win32 chooses DIB source bits 8 or 32 and supplies 64 RGBQUAD colors for indexed frames; DMG remains 4 colors. X11 accepts indexed CGB by resolving palette per pixel in the existing scaling loop (no X11 speed claim). Reset clears published pointers. Combined differential test: 40000 random lines, 1296 directed lines, 28800 consecutive lines with OAM changes, partial/complete DMA and 5760 palette/partial-draw slots including OAM changes passed locally. Both DX real editions all hashes and full SRAM match across four modes. Headless benchmark (same pinned Xeon, Clang17 -O2, Land1 rom.c -Os), 9 rotated Land2DX / 7 Land1DX repetitions:
+- Land2DX normal .317789/.323715/.344964, OAM .299976/.307513/.325425, hybrid .305495/.307272/.330597, combined .277734/.281248/.296588 seconds min/median/max. Combined median 13.12% lower.
+- Land1DX normal 1.384/1.391/1.420, OAM 1.251/1.272/1.315, hybrid 1.277/1.305/1.364, combined 1.225/1.246/1.296. Combined median 10.42% lower.
+These are engine CPU measurements only, not sum of previous independent savings or an i486 acceptance result. Real DX inputs private, no ROM/code generated from ROM published. Use stability/benchmark-cgb-combined.py --self-test or --win32 (synthetic only; launches on Windows), or without flags for private real-input four-mode comparisons. New CI pending. Main remains unmodified.

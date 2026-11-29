@@ -840,6 +840,7 @@ void gb_write8(GBContext* ctx, uint16_t addr, uint8_t value) {
     }
     if (addr < 0xFE00) { gb_write8(ctx, addr - 0x2000, value); return; }
     if (addr < 0xFEA0) {
+        if(!(addr&3) && ctx->ppu && ctx->oam[addr-0xFE00]!=value)((GBPPU*)ctx->ppu)->sprite_list_height=0;
         ctx->oam[addr - 0xFE00] = value;
         return;
     }
@@ -1241,6 +1242,7 @@ static void gb_dma_tick(GBContext* ctx, uint32_t cycles) {
             } else {
                 byte = 0xFF;
             }
+            if(!(ctx->dma.progress&3) && ctx->ppu && ctx->oam[ctx->dma.progress]!=byte)((GBPPU*)ctx->ppu)->sprite_list_height=0;
             ctx->oam[ctx->dma.progress] = byte;
             ctx->dma.progress++;
         }

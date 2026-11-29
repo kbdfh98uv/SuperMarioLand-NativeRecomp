@@ -9,6 +9,7 @@ import shutil
 import subprocess as sp
 import tempfile
 from ir32_calls import report_calls
+from ir32_inline import make_header
 
 ROOT=Path(__file__).resolve().parents[1]
 REL=Path('recomp/supermarioland-recomp-main/gbrecomp/runtime')
@@ -62,6 +63,9 @@ def main():
     p.add_argument('--build-metrics',action='store_true',help='Report serial build-stage elapsed time and peak child RSS using GNU time')
     p.add_argument('--deadline-experiment',action='store_true',help='Compare conservative AOT deadline scheduling')
     p.add_argument('--timer-workload',action='store_true',help='Enable TIMA in synthetic cartridge')
+    p.add_argument('--tick-experiment',action='store_true',help='Compare outlined RTC/DMA/speed and timer-edge paths')
+    p.add_argument('--timer-workload',action='store_true',help='Enable TIMA at 16 T-cycle period in synthetic cartridge')
+    p.add_argument('--inline-experiment',action='store_true',help='Compare AOT-only ALU and fixed RAM inline candidates against normal/LTO')
     a=p.parse_args()
     if a.timer_workload and not a.synthetic:p.error('--timer-workload requires --synthetic')
     if a.pc_hist and not a.guest_count:p.error('--pc-hist requires --guest-count')
@@ -95,12 +99,27 @@ def main():
                 rewrite=runpy.run_path(str(ROOT/'stability/experiments/deadline-aot.py'))['rewrite']
                 deadline_src=t/(game+'-deadline.c');deadline_src.write_text(rewrite((root/'aot'/f'{game}.c').read_text()))
                 modes['deadline']=(R/'src/gbrt.c',[])
+            if a.tick_experiment:
+                modes.pop('small')
+                generate=runpy.run_path(str(ROOT/'stability/experiments/tick-cold-path.py'))['candidate']
+                for variant in ('cold','edge'):
+                    rt=t/('tick-'+variant+'.c');rt.write_text(generate((R/'src/gbrt.c').read_text(),variant))
+                    modes['tick-'+variant]=(rt,[])
+            if a.inline_experiment:
+                modes.pop('small')
+                for name in ('inline-alu','inline-memory','inline-both'):modes[name]=(R/'src/gbrt.c',[])
+                inline_header=t/'inline-helpers.h';make_header(R/'src/gbrt.c',inline_header)
             if a.runtime_variant:modes['runtime-variant']=(a.runtime_variant,[])
             expected=None;counts={};sizes={}
             crt=t/'crt-memory.o'
             run([*flags,'-I'+str(root/'win95'),'-c',root/'stability/ir32-crt.c','-o',crt],root)
             for name,(rt,extra) in modes.items():
                 aot_source=deadline_src if name=='deadline' else root/'aot'/f'{game}.c'
+                aot_extra=[]
+                if name.startswith('inline-'):
+                    aot_extra=['-include',inline_header]
+                    if name in ('inline-alu','inline-both'):aot_extra+=['-DSML_INLINE_ALU']
+                    if name in ('inline-memory','inline-both'):aot_extra+=['-DSML_INLINE_MEMORY']
                 prefix=t/(game+'-'+name);obj=prefix.with_suffix('.o');ao=Path(str(prefix)+'-aot.o')
                 exe=prefix;save=prefix.with_suffix('.sav')
                 def build_stage(label,args):
@@ -113,6 +132,7 @@ def main():
                 link_options=[*linkflags,'-no-pie','-Wl,--gc-sections,--wrap=memcpy,--wrap=memset,--wrap=memcmp']
                 build_stage('runtime compile',[*flags,*extra,'-Dgb_interpret=gb_aot_execute','-c',rt,'-o',obj])
                 build_stage('AOT compile',[*flags,*extra,'-c',aot_source,'-o',ao])
+                build_stage('AOT compile',[*flags,*extra,*aot_extra,'-c',root/'aot'/f'{game}.c','-o',ao])
                 build_stage('remaining sources + link',[*flags,*extra,*link_options,obj,ao,crt,*link_sources,'-o',exe])
                 hdr=exe.read_bytes()[:20]
                 assert hdr[:5]==b'\x7fELF\x01' and int.from_bytes(hdr[18:20],'little')==3,'Not ELF32 i386'
@@ -137,6 +157,7 @@ def main():
                     counted=t/(prefix.name+'-counted');counted_aot=t/(prefix.name+'-counted.o')
                     # Never count host Ir with guest counter increments compiled in.
                     run([*flags,*extra,'-DGB_AOT_COUNT','-c',aot_source,'-o',counted_aot],root)
+                    run([*flags,*extra,*aot_extra,'-DGB_AOT_COUNT','-c',root/'aot'/f'{game}.c','-o',counted_aot],root)
                     run([*flags,*extra,'-DGB_AOT_COUNT',*(['-DGB_INTERP_PC_HIST'] if a.pc_hist else []),*link_options,obj,counted_aot,crt,*link_sources,'-o',counted],root)
                     count_save=t/(prefix.name+'-counted.sav')
                     for j,phase in enumerate(('new','resume')):
