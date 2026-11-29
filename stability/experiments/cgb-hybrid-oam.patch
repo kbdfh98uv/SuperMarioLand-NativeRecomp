@@ -1,0 +1,287 @@
+--- a/recomp/supermarioland-recomp-main/gbrecomp/runtime/include/ppu.h
++++ b/recomp/supermarioland-recomp-main/gbrecomp/runtime/include/ppu.h
+@@ -157,6 +157,9 @@
+ 
+     /* Frame complete flag */
+     bool frame_ready;
++    uint8_t sprite_list_height;
++    uint8_t sprite_counts[144];
++    uint8_t sprite_indices[144][10];
+     uint8_t indexed_lines[GB_SCREEN_HEIGHT];
+     unsigned indexed_count;
+     uint32_t presentation_palette[64];
+--- a/recomp/supermarioland-recomp-main/gbrecomp/runtime/src/ppu.c
++++ b/recomp/supermarioland-recomp-main/gbrecomp/runtime/src/ppu.c
+@@ -55,6 +55,7 @@
+ }
+ 
+ void ppu_reset(GBPPU* ppu) {
++    ppu->sprite_list_height=0;
+     /* LCD Registers - post-bootrom state */
+     ppu->lcdc = 0x91;  /* LCD on, BG on, tiles at 0x8000 */
+     ppu->stat = 0x00;
+@@ -302,30 +303,40 @@
+     }
+     ppu->indexed_count=0;
+ }
+-/* Both models select the first ten sprites by Y, including those clipped in X. */
+-static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* bg_prio, bool indexed) {
+-    if (!(ppu->lcdc & LCDC_OBJ_ENABLE)) {
+-        return;
+-    }
+-
+-    uint8_t scanline = ppu->ly;
+-    uint8_t sprite_height = (ppu->lcdc & LCDC_OBJ_SIZE) ? 16 : 8;
+-    int fb_base = scanline * GB_SCREEN_WIDTH;
+-    uint8_t *pixels = ppu->framebuffer + fb_base;
+-
+-    /* Find sprites on this scanline (max 10) */
+-    int sprite_count = 0;
+-    int sprites[10];
+-
+-    for (int i = 0; i < 40 && sprite_count < 10; i++) {
+-        OAMEntry* sprite = (OAMEntry*)(ctx->oam + i * 4);
+-        int sprite_y = sprite->y - 16;
+-
+-        if ((unsigned)(scanline - sprite_y) < sprite_height) {
+-            sprites[sprite_count++] = i;
++/* The current renderer selects the first ten sprites in OAM order by Y. */
++static void rebuild_sprite_lists(GBPPU *ppu, const GBContext *ctx, unsigned height) {
++    memset(ppu->sprite_counts,0,sizeof ppu->sprite_counts);
++    for (unsigned i=0;i<40;i++) {
++        int first=(int)ctx->oam[i*4]-16, last=first+(int)height;
++        if(first<0)first=0;
++        if(last>144)last=144;
++        for(int y=first;y<last;y++) {
++            unsigned n=ppu->sprite_counts[y];
++            if(n<10){ppu->sprite_indices[y][n]=i;ppu->sprite_counts[y]=n+1;}
+         }
+     }
+-
++    ppu->sprite_list_height=height;
++}
++static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* bg_prio, bool indexed, bool reference) {
++    if (!(ppu->lcdc & LCDC_OBJ_ENABLE)) return;
++    uint8_t scanline=ppu->ly;
++    uint8_t sprite_height=(ppu->lcdc & LCDC_OBJ_SIZE)?16:8;
++    int fb_base=scanline*GB_SCREEN_WIDTH;
++    uint8_t *pixels=ppu->framebuffer+fb_base;
++    int sprite_count=0;
++    uint8_t original[10];
++    const uint8_t *sprites;
++#ifdef SML_PPU_TEST
++    if(reference){
++        for(unsigned i=0;i<40 && sprite_count<10;i++)
++            if((unsigned)(scanline-((int)ctx->oam[i*4]-16))<sprite_height)original[sprite_count++]=i;
++        sprites=original;
++    }else
++#endif
++    {
++        if(ppu->sprite_list_height!=sprite_height)rebuild_sprite_lists(ppu,ctx,sprite_height);
++        sprite_count=ppu->sprite_counts[scanline]; sprites=ppu->sprite_indices[scanline];
++    }
+     if (!sprite_count) return;
+     /* CGB resolves sprite priority before background priority. */
+     uint8_t claimed[GB_SCREEN_WIDTH];
+@@ -596,7 +607,7 @@
+ void ppu_test_reference_scanline(GBPPU *ppu, GBContext *ctx) {
+     uint8_t prio[GB_SCREEN_WIDTH];
+     render_bg_scanline(ppu, ctx, prio);
+-    render_sprites_scanline(ppu, ctx, prio, false);
++    render_sprites_scanline(ppu, ctx, prio, false, true);
+ }
+ #endif
+ 
+@@ -671,7 +682,7 @@
+ void ppu_test_dmg_reference_scanline(GBPPU *ppu, GBContext *ctx) {
+     uint8_t prio[GB_SCREEN_WIDTH];
+     draw_dmg_background_reference(ppu, ctx, prio);
+-    render_sprites_scanline(ppu, ctx, prio, false);
++    render_sprites_scanline(ppu, ctx, prio, false, true);
+ }
+ #endif
+ 
+@@ -683,7 +694,7 @@
+         if(!ppu->indexed_lines[ppu->ly]){ppu->indexed_lines[ppu->ly]=1;++ppu->indexed_count;}
+     }else if(ppu->cgb_mode){resolve_indexed(ppu);draw_cgb_background(ppu,ctx,bg_prio);}
+     else draw_dmg_background(ppu,ctx,bg_prio);
+-    render_sprites_scanline(ppu,ctx,bg_prio,indexed);
++    render_sprites_scanline(ppu,ctx,bg_prio,indexed,false);
+ }
+ 
+ #ifndef GB_INDEXED_DMG
+@@ -944,7 +955,9 @@
+             {
+                 uint16_t src = value << 8;
+                 for (int i = 0; i < OAM_SIZE; i++) {
+-                    ctx->oam[i] = gb_read8(ctx, src + i);
++                    uint8_t next=gb_read8(ctx, src + i);
++                    if(!(i&3) && ctx->oam[i]!=next)ppu->sprite_list_height=0;
++                    ctx->oam[i]=next;
+                 }
+             }
+             break;
+--- a/recomp/supermarioland-recomp-main/gbrecomp/runtime/src/gbrt.c
++++ b/recomp/supermarioland-recomp-main/gbrecomp/runtime/src/gbrt.c
+@@ -840,6 +840,7 @@
+     }
+     if (addr < 0xFE00) { gb_write8(ctx, addr - 0x2000, value); return; }
+     if (addr < 0xFEA0) {
++        if(!(addr&3) && ctx->ppu && ctx->oam[addr-0xFE00]!=value)((GBPPU*)ctx->ppu)->sprite_list_height=0;
+         ctx->oam[addr - 0xFE00] = value;
+         return;
+     }
+@@ -1241,6 +1242,7 @@
+             } else {
+                 byte = 0xFF;
+             }
++            if(!(ctx->dma.progress&3) && ctx->ppu && ctx->oam[ctx->dma.progress]!=byte)((GBPPU*)ctx->ppu)->sprite_list_height=0;
+             ctx->oam[ctx->dma.progress] = byte;
+             ctx->dma.progress++;
+         }
+--- a/recomp/game.c
++++ b/recomp/game.c
+@@ -87,6 +87,8 @@
+ {
+     game_shades = NULL;
+     game_rgb = NULL;
++    game_indices = NULL;
++    game_palette = NULL;
+ }
+ 
+ void game_set_light_mode(bool enabled)
+--- a/recomp/game.h
++++ b/recomp/game.h
+@@ -8,6 +8,8 @@
+        PAD_RIGHT = 16, PAD_LEFT = 32, PAD_UP = 64, PAD_DOWN = 128 };
+ extern const uint8_t *game_shades;
+ extern const uint32_t *game_rgb;
++extern const uint8_t *game_indices;
++extern const uint32_t *game_palette;
+ #ifdef DX_EXTERNAL_ROM
+ bool game_load_rom(const uint8_t *data, size_t length);
+ #endif
+--- a/win95/frontend.c
++++ b/win95/frontend.c
+@@ -79,7 +79,7 @@
+ #define FRAME_PIXELS game_shades
+ #else
+ static BMP bitmap={40,GAME_WIDTH,-GAME_HEIGHT,1,32,0,0,0,0,0,0,{0}};
+-#define FRAME_PIXELS game_rgb
++#define FRAME_PIXELS (game_indices ? (const void*)game_indices : (const void*)game_rgb)
+ #endif
+ #pragma pack(push,1)
+ typedef struct {uint16_t tag,channels;D rate,bytes;uint16_t align,bits,extra;} WAVEFORMAT;
+@@ -159,6 +159,12 @@
+  black_rect(dc,dirty,0,v.y,v.x,v.y+v.h);black_rect(dc,dirty,v.x+v.w,v.y,w,v.y+v.h);
+  if(!FRAME_PIXELS){black_rect(dc,dirty,0,0,w,hg);return;}
+  if(!viewport_intersection(dirty,v).w)return;
++#ifndef SML_MONO
++ if(game_indices){
++  bitmap.bits=8;bitmap.used=bitmap.important=64;
++  for(U i=0;i<64;i++)bitmap.colors[i]=game_palette[i]&0xffffffu;
++ }else {bitmap.bits=32;bitmap.used=bitmap.important=0;}
++#endif
+  if(v.w==GAME_WIDTH&&v.h==GAME_HEIGHT)
+   SetDIBitsToDevice(dc,v.x,v.y,GAME_WIDTH,GAME_HEIGHT,0,0,0,GAME_HEIGHT,FRAME_PIXELS,&bitmap,0);
+  else {
+--- a/win95/include/windows.h
++++ b/win95/include/windows.h
+@@ -8,5 +8,5 @@
+ typedef struct {H hwnd;U message;U wp;L lp;D time;POINT pt;} MSG;
+ typedef struct {H dc;int erase;RECT rect;int restore,update;unsigned char reserved[32];} PAINT;
+ typedef struct {U style;L(WINAPI *proc)(H,U,U,L);int cls,extra;H instance,icon,cursor,brush;const char *menu,*name;} WC;
+-typedef struct {D size;L width,height;uint16_t planes,bits;D compression,imagesize;L x,y;D used,important;D colors[4];} BMP;
++typedef struct {D size;L width,height;uint16_t planes,bits;D compression,imagesize;L x,y;D used,important;D colors[64];} BMP;
+ typedef struct {U length,flags,show;POINT min,max;RECT normal;} PLACEMENT;
+--- a/linux/frontend.c
++++ b/linux/frontend.c
+@@ -180,7 +180,7 @@
+ #ifdef SML_MONO
+     row[x]=palette[game_shades[sy*GAME_WIDTH+x]&3];
+ #else
+-    row[x]=pixel(game_rgb[sy*GAME_WIDTH+x]);
++    row[x]=pixel(game_indices?game_palette[game_indices[sy*GAME_WIDTH+x]]:game_rgb[sy*GAME_WIDTH+x]);
+ #endif
+    }
+    last_y=sy;
+--- a/stability/test-ppu-spans.c
++++ b/stability/test-ppu-spans.c
+@@ -8,7 +8,7 @@
+ extern void ppu_test_dmg_reference_scanline(GBPPU*,GBContext*);
+ static GBPPU reference,fast;
+ static GBContext ctx;
+-static uint8_t vram[16384],oam[160];
++static uint8_t vram[16384],oam[160],wram[32768],io[129];
+ static uint32_t seed=0x3d83bc11;
+ static unsigned next(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;}
+ static void compare_line(void){
+@@ -47,8 +47,33 @@
+  assert(fast.rgb_framebuffer[0]==0xffaabbcc); /* master priority disabled */
+  puts("Directed CGB: scroll changes, WX 0..7/166, LCDC maps/addressing, bank 1 flips and BG priority OK");
+ }
++/* Exercise all invalidation writers, including a partially completed CGB DMA. */
++static void dma_cache(void){
++ ctx.wram=wram;ctx.io=io;
++ for(unsigned model=0;model<2;model++){
++  ppu_init(&reference);ppu_init(&fast);memset(oam,0,sizeof oam);memset(wram,0,sizeof wram);
++  ctx.ppu=&fast;ctx.model=model?GB_MODEL_CGB:GB_MODEL_DMG;
++  reference.cgb_mode=fast.cgb_mode=model;reference.lcdc=fast.lcdc=0x12;reference.ly=fast.ly=20;
++  /* LCD off during explicit render/tick so a tick cannot render another line. */
++  compare_line();assert(fast.sprite_list_height==8&&!fast.sprite_counts[20]);
++  wram[0]=36;wram[1]=8;wram[2]=1;
++  gb_write8(&ctx,0xff46,0xc0);
++  if(model){gb_tick(&ctx,4);assert(ctx.dma.active&&ctx.dma.progress==1);}
++  assert(!fast.sprite_list_height);compare_line();assert(fast.sprite_counts[20]==1);
++  if(model){gb_tick(&ctx,4);assert(fast.sprite_list_height==8);gb_tick(&ctx,632);assert(!ctx.dma.active);}
++  compare_line();assert(fast.sprite_counts[20]==1);
++  gb_write8(&ctx,0xfe01,100);assert(fast.sprite_list_height==8);compare_line();
++  gb_write8(&ctx,0xfe00,0);assert(!fast.sprite_list_height);compare_line();assert(!fast.sprite_counts[20]);
++  /* First ten Y matches consume all slots even if invisible horizontally. */
++  for(unsigned i=0;i<40;i++){gb_write8(&ctx,0xfe00+i*4,36);gb_write8(&ctx,0xfe01+i*4,i<10?0:8);}
++  compare_line();assert(fast.sprite_counts[20]==10);
++  for(unsigned i=0;i<10;i++)assert(fast.sprite_indices[20][i]==i);
++  ppu_reset(&fast);assert(!fast.sprite_list_height);
++ }
++ puts("DMA partial/completed, direct Y/X write, invisible sprites and reset cache OK");
++}
+ static void palette_sequences(void){
+- ppu_init(&reference);fast=reference;
++ ppu_init(&reference);fast=reference;ctx.ppu=&fast;ctx.model=GB_MODEL_CGB;ctx.io=io;ctx.wram=wram;
+  for(unsigned frame=0;frame<40;frame++){
+   for(unsigned y=0;y<144;y++){
+    reference.ly=fast.ly=y;reference.lcdc=fast.lcdc=0x93|((frame&1)?4:0);
+@@ -57,6 +82,7 @@
+     ppu_write_register(&reference,&ctx,reg,addr);ppu_write_register(&fast,&ctx,reg,addr);
+     ppu_write_register(&reference,&ctx,reg+1,value);ppu_write_register(&fast,&ctx,reg+1,value);
+    }
++   if((y%11)==0)gb_write8(&ctx,0xfe00+(next()%160),next());
+    if((frame%3)==0&&y%7==0)continue;
+    reference.scx=fast.scx=next();reference.scy=fast.scy=next();
+    ppu_test_reference_scanline(&reference,&ctx);ppu_render_scanline(&fast,&ctx);
+@@ -85,7 +111,6 @@
+   compare_line();
+  }
+  puts("20,000 CGB scanlines: original pixel path and tile spans identical");
+- palette_sequences();
+  for(unsigned t=0;t<20000;t++){
+   reference.cgb_mode=false;reference.ly=t%144;
+   reference.lcdc=next();reference.wx=next();reference.wy=next();reference.scx=next();reference.scy=next();
+@@ -96,4 +121,17 @@
+   fast=reference;compare_line();
+  }
+  puts("20,000 DMG scanlines: original tile loop and new spans identical");
++ for(unsigned model=0;model<2;model++){
++  ppu_init(&reference);ppu_init(&fast);reference.cgb_mode=fast.cgb_mode=model;
++  ctx.ppu=&fast;ctx.model=model?GB_MODEL_CGB:GB_MODEL_DMG;
++  for(unsigned frame=0;frame<100;frame++)for(unsigned y=0;y<144;y++){
++   reference.ly=fast.ly=y;reference.lcdc=fast.lcdc=0x93|((frame&1)?4:0);
++   if(y==0||((next()&15)==0))for(unsigned n=0;n<12;n++)gb_write8(&ctx,0xfe00+(next()%160),next());
++   if((next()&31)==0)reference.lcdc=fast.lcdc^=4;
++   compare_line();
++  }
++ }
++ puts("28,800 sequential lines: midframe OAM writes and size changes identical");
++ dma_cache();
++ palette_sequences();
+ }

@@ -1,0 +1,347 @@
+--- a/recomp/supermarioland-recomp-main/gbrecomp/runtime/include/ppu.h
++++ b/recomp/supermarioland-recomp-main/gbrecomp/runtime/include/ppu.h
+@@ -157,6 +157,9 @@
+ 
+     /* Frame complete flag */
+     bool frame_ready;
++    uint8_t indexed_lines[GB_SCREEN_HEIGHT];
++    unsigned indexed_count;
++    uint32_t presentation_palette[64];
+ } GBPPU;
+ 
+ /* ============================================================================
+@@ -203,6 +206,7 @@
+  * @brief Get the RGB framebuffer
+  */
+ const uint32_t* ppu_get_framebuffer(GBPPU* ppu);
++bool ppu_get_indexed(GBPPU *ppu, const uint8_t **pixels, const uint32_t **palette);
+ 
+ /**
+  * @brief Render a scanline
+--- a/recomp/supermarioland-recomp-main/gbrecomp/runtime/src/ppu.c
++++ b/recomp/supermarioland-recomp-main/gbrecomp/runtime/src/ppu.c
+@@ -97,6 +97,8 @@
+     ppu->window_triggered = false;
+     ppu->frame_ready = false;
+ 
++    memset(ppu->indexed_lines,0,sizeof ppu->indexed_lines);
++    ppu->indexed_count=0;
+     /* Clear framebuffers */
+     memset(ppu->framebuffer, 0, sizeof(ppu->framebuffer));
+ #ifndef GB_INDEXED_DMG
+@@ -288,8 +290,20 @@
+     }
+ }
+ 
++static void resolve_indexed(GBPPU *ppu) {
++    if(!ppu->indexed_count)return;
++    uint32_t palette[64];
++    __builtin_memcpy(palette,ppu->bg_rgb,128);
++    __builtin_memcpy(palette+32,ppu->obj_rgb,128);
++    for(unsigned y=0;y<144;y++)if(ppu->indexed_lines[y]){
++        unsigned base=y*160;
++        for(unsigned x=0;x<160;x++)ppu->rgb_framebuffer[base+x]=palette[ppu->framebuffer[base+x]];
++        ppu->indexed_lines[y]=0;
++    }
++    ppu->indexed_count=0;
++}
+ /* Both models select the first ten sprites by Y, including those clipped in X. */
+-static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* bg_prio) {
++static void render_sprites_scanline(GBPPU* ppu, GBContext* ctx, const uint8_t* bg_prio, bool indexed) {
+     if (!(ppu->lcdc & LCDC_OBJ_ENABLE)) {
+         return;
+     }
+@@ -363,8 +377,8 @@
+             /* CGB priority applies only when LCDC bit 0 is set. */
+             if ((ppu->lcdc & LCDC_BG_ENABLE) && (behind_bg || (bg_raw & 0x80)) && (bg_raw & 3)) continue;
+             uint8_t obj_palette = sprite->flags & OAM_CGB_PALETTE;
+-            pixels[screen_x] = color;
+-            ppu->rgb_framebuffer[fb_base + screen_x] = ppu->obj_rgb[obj_palette*4+color];
++            if(indexed)pixels[screen_x]=32+obj_palette*4+color;
++            else {pixels[screen_x] = color; ppu->rgb_framebuffer[fb_base + screen_x] = ppu->obj_rgb[obj_palette*4+color];}
+         }
+     }
+ }
+@@ -506,11 +520,83 @@
+     }
+ }
+ 
++static inline void cgb_four_indexed(uint8_t *out, uint8_t *prio,
++                            unsigned palette, unsigned lo, unsigned hi, unsigned priority) {
++    uint32_t packed = expand4[lo] | (expand4[hi] << 1);
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++    uint32_t indices=packed | (palette * 0x01010101u);
++    __builtin_memcpy(out, &indices, 4);
++    uint32_t priorities = packed | (priority * 0x01010101u);
++    __builtin_memcpy(prio, &priorities, 4);
++#else
++    for (unsigned i=0; i<4; ++i) { unsigned color=(packed>>(i*8))&3;out[i]=color|palette;prio[i]=color|priority; }
++#endif
++
++}
++
++/* CGB tile spans: fetch each tile row and its attributes once per span.
++ * The BG wraps at 256 pixels; the window can start inside its first tile. */
++static void draw_cgb_span_indexed(GBPPU *ppu, GBContext *ctx, uint8_t *out,
++                          uint8_t *prio, unsigned length, unsigned map_x,
++                          unsigned map_y, uint16_t map) {
++    const uint8_t *row = ctx->vram + (map - 0x8000) + (map_y >> 3) * 32;
++    while (length) {
++        unsigned col = (map_x >> 3) & 31;
++        uint8_t tile = row[col], attrs = row[0x2000 + col];
++        unsigned y = map_y & 7;
++        if (attrs & BG_ATTR_FLIP_Y) y = 7 - y;
++        unsigned address = get_tile_data_addr(ppu, tile, false) - 0x8000 + y * 2;
++        if (attrs & BG_ATTR_VRAM_BANK) address += 0x2000;
++        uint8_t low = ctx->vram[address], high = ctx->vram[address + 1];
++        unsigned palette = (attrs & BG_ATTR_PALETTE) * 4;
++        unsigned priority = attrs & BG_ATTR_PRIORITY;
++        if (!(map_x & 7) && length >= 8) {
++            if (attrs & BG_ATTR_FLIP_X) { low=reverse_bits(low); high=reverse_bits(high); }
++            cgb_four_indexed(out,prio,palette,low>>4,high>>4,priority);
++            cgb_four_indexed(out+4,prio+4,palette,low&15,high&15,priority);
++            out+=8; prio+=8; length-=8; map_x+=8;
++            continue;
++        }
++        unsigned count = 8 - (map_x & 7);
++        if (count > length) count = length;
++        length -= count;
++        unsigned bit = map_x & 7;
++        if (!(attrs & BG_ATTR_FLIP_X)) bit = 7 - bit;
++        int step = (attrs & BG_ATTR_FLIP_X) ? 1 : -1;
++        map_x += count;
++        while (count--) {
++            unsigned color = ((low >> bit) & 1) | (((high >> bit) & 1) << 1);
++            *out++ = color|palette;
++            *prio++ = color | priority;
++            bit += step;
++        }
++    }
++}
++
++static void draw_cgb_background_indexed(GBPPU *ppu, GBContext *ctx, uint8_t *prio) {
++    unsigned base = ppu->ly * GB_SCREEN_WIDTH;
++    uint8_t *out = ppu->framebuffer + base;
++    if (!(ppu->lcdc & LCDC_LCD_ENABLE)) {
++        memset(out, 0, GB_SCREEN_WIDTH);
++        memset(prio, 0, GB_SCREEN_WIDTH);
++        return;
++    }
++    bool window = (ppu->lcdc & LCDC_WINDOW_ENABLE) && ppu->wx <= 166 && ppu->wy <= ppu->ly;
++    int split = window ? (ppu->wx < 7 ? 0 : ppu->wx - 7) : GB_SCREEN_WIDTH;
++    draw_cgb_span_indexed(ppu, ctx, out, prio, split, ppu->scx,
++                  (ppu->ly + ppu->scy) & 255, get_bg_tilemap_addr(ppu));
++    if (window) {
++        ppu->window_triggered = true;
++        draw_cgb_span_indexed(ppu, ctx, out + split, prio + split, GB_SCREEN_WIDTH - split,
++                      split + 7 - ppu->wx, ppu->window_line++, get_window_tilemap_addr(ppu));
++    }
++}
++
+ #ifdef SML_PPU_TEST
+ void ppu_test_reference_scanline(GBPPU *ppu, GBContext *ctx) {
+     uint8_t prio[GB_SCREEN_WIDTH];
+     render_bg_scanline(ppu, ctx, prio);
+-    render_sprites_scanline(ppu, ctx, prio);
++    render_sprites_scanline(ppu, ctx, prio, false);
+ }
+ #endif
+ 
+@@ -585,15 +671,19 @@
+ void ppu_test_dmg_reference_scanline(GBPPU *ppu, GBContext *ctx) {
+     uint8_t prio[GB_SCREEN_WIDTH];
+     draw_dmg_background_reference(ppu, ctx, prio);
+-    render_sprites_scanline(ppu, ctx, prio);
++    render_sprites_scanline(ppu, ctx, prio, false);
+ }
+ #endif
+ 
+ void ppu_render_scanline(GBPPU* ppu, GBContext* ctx) {
+     uint8_t bg_prio[GB_SCREEN_WIDTH];
+-    if (ppu->cgb_mode) draw_cgb_background(ppu, ctx, bg_prio);
+-    else draw_dmg_background(ppu, ctx, bg_prio);
+-    render_sprites_scanline(ppu, ctx, bg_prio);
++    bool indexed=ppu->cgb_mode && (ppu->lcdc & LCDC_LCD_ENABLE);
++    if(indexed){
++        draw_cgb_background_indexed(ppu,ctx,bg_prio);
++        if(!ppu->indexed_lines[ppu->ly]){ppu->indexed_lines[ppu->ly]=1;++ppu->indexed_count;}
++    }else if(ppu->cgb_mode){resolve_indexed(ppu);draw_cgb_background(ppu,ctx,bg_prio);}
++    else draw_dmg_background(ppu,ctx,bg_prio);
++    render_sprites_scanline(ppu,ctx,bg_prio,indexed);
+ }
+ 
+ #ifndef GB_INDEXED_DMG
+@@ -871,7 +961,8 @@
+         case 0xFF69: {
+             uint8_t idx = ppu->bcps & 0x3F;
+             ppu->bg_palette_ram[idx] = value;
+-            ppu->bg_rgb[idx>>1]=cgb_palette_color(ppu->bg_palette_ram,idx>>3,(idx>>1)&3);
++            uint32_t next=cgb_palette_color(ppu->bg_palette_ram,idx>>3,(idx>>1)&3);
++            if(next!=ppu->bg_rgb[idx>>1]){resolve_indexed(ppu);ppu->bg_rgb[idx>>1]=next;}
+             if (ppu->bcps & 0x80) { /* Auto-increment, bit 6 can overflow */
+                 ppu->bcps = 0x80 | (((ppu->bcps & 0x7F) + 1) & 0x7F);
+             }
+@@ -881,7 +972,8 @@
+         case 0xFF6B: {
+             uint8_t idx = ppu->ocps & 0x3F;
+             ppu->obj_palette_ram[idx] = value;
+-            ppu->obj_rgb[idx>>1]=cgb_palette_color(ppu->obj_palette_ram,idx>>3,(idx>>1)&3);
++            uint32_t next=cgb_palette_color(ppu->obj_palette_ram,idx>>3,(idx>>1)&3);
++            if(next!=ppu->obj_rgb[idx>>1]){resolve_indexed(ppu);ppu->obj_rgb[idx>>1]=next;}
+             if (ppu->ocps & 0x80) { /* Auto-increment, bit 6 can overflow */
+                 ppu->ocps = 0x80 | (((ppu->ocps & 0x7F) + 1) & 0x7F);
+             }
+@@ -903,5 +995,13 @@
+ }
+ 
+ const uint32_t* ppu_get_framebuffer(GBPPU* ppu) {
++    resolve_indexed(ppu);
+     return ppu->rgb_framebuffer;
+ }
++bool ppu_get_indexed(GBPPU *ppu,const uint8_t **pixels,const uint32_t **palette){
++    if(!ppu->cgb_mode || ppu->indexed_count!=144)return false;
++    __builtin_memcpy(ppu->presentation_palette,ppu->bg_rgb,128);
++    __builtin_memcpy(ppu->presentation_palette+32,ppu->obj_rgb,128);
++    *pixels=ppu->framebuffer;*palette=ppu->presentation_palette;
++    return true;
++}
+--- a/recomp/game.c
++++ b/recomp/game.c
+@@ -26,6 +26,9 @@
+ void game_import_save(const uint8_t *data) { memcpy(cart_ram, data, sizeof cart_ram); }
+ void game_export_save(uint8_t *data) { memcpy(data, cart_ram, sizeof cart_ram); }
+ const uint32_t *game_rgb;
++const uint8_t *game_indices;
++const uint32_t *game_palette;
++unsigned long indexed_frames,rgb_frames;
+ static struct {
+     GBContext cpu;
+     GBPPU ppu;
+@@ -76,6 +79,7 @@
+     game_rgb = machine.ppu.rgb_framebuffer;
+     g_joypad_buttons = g_joypad_dpad = 0xff;
+     draw_next = true;
++    game_indices=NULL; game_palette=NULL; indexed_frames=rgb_frames=0;
+     return true;
+ }
+ 
+@@ -107,6 +111,16 @@
+     bool draw = draw_next;
+     machine.ppu.skip_pixels = !draw;
+     gb_run_frame(game);
++    if(draw){
++#ifdef FORCE_RGB
++        game_indices=NULL;game_palette=NULL;game_rgb=ppu_get_framebuffer(&machine.ppu);++rgb_frames;
++#else
++        if(ppu_get_indexed(&machine.ppu,&game_indices,&game_palette)){game_rgb=NULL;++indexed_frames;}
++        else {game_indices=NULL;game_palette=NULL;game_rgb=ppu_get_framebuffer(&machine.ppu);++rgb_frames;}
++#endif
++    }else if(!game_rgb && !ppu_get_indexed(&machine.ppu,&game_indices,&game_palette)){
++        game_indices=NULL;game_palette=NULL;game_rgb=ppu_get_framebuffer(&machine.ppu);
++    }
+     minigb_apu_audio_callback(game->apu, audio);
+     if (audio) {
+         audio[AUDIO_SAMPLES_TOTAL] = audio[AUDIO_SAMPLES_TOTAL - 2];
+--- a/stability/replay-land2.c
++++ b/stability/replay-land2.c
+@@ -1,3 +1,7 @@
++#include <stdint.h>
++extern const uint8_t *game_indices;
++extern const uint32_t *game_palette;
++extern unsigned long indexed_frames,rgb_frames;
+ /* Replay the USA/Europe v1.0 first slot with the release CPU and PPU. */
+ #include "game.h"
+ #include <assert.h>
+@@ -67,7 +71,7 @@
+ #ifdef SML_MONO
+             video = (video ^ game_shades[i]) * 16777619u;
+ #else
+-            video = (video ^ game_rgb[i]) * 16777619u;
++            video = (video ^ (game_rgb?game_rgb[i]:game_palette[game_indices[i]])) * 16777619u;
+ #endif
+         }
+         if (!quiet) for (unsigned i = 0; i < AUDIO_FRAMES_MAX*2; ++i)
+@@ -98,6 +102,7 @@
+     FILE *f = fopen(argv[2], "wb");
+     assert(f && fwrite(save, 1, sizeof save, f) == sizeof save);
+     assert(fclose(f) == 0);
++    fprintf(stderr,"indexed=%lu rgb=%lu\n",indexed_frames,rgb_frames);
+     game_stop();
+     return 0;
+ }
+--- a/stability/coverage.c
++++ b/stability/coverage.c
+@@ -1,3 +1,7 @@
++#include <stdint.h>
++extern const uint8_t *game_indices;
++extern const uint32_t *game_palette;
++extern unsigned long indexed_frames,rgb_frames;
+ /* Replay all 12 level entrances using a synthetic unlocked save, plus options.
+  * The unlock exists only in this test process; no release game behavior changes. */
+ #include "game.h"
+@@ -13,7 +17,7 @@
+ static unsigned long frames;
+ static uint32_t video=2166136261u,sound=2166136261u;
+ static int no_hash;
+-static void step(uint8_t b){game_frame(b,audio);frames++;if(no_hash)return;for(int i=0;i<160*144;i++)video=(video^game_rgb[i])*16777619u;for(int i=0;i<AUDIO_FRAMES_MAX*2;i++)sound=(sound^(uint16_t)audio[i])*16777619u;}
++static void step(uint8_t b){game_frame(b,audio);frames++;if(no_hash)return;for(int i=0;i<160*144;i++)video=(video^(game_rgb?game_rgb[i]:game_palette[game_indices[i]]))*16777619u;for(int i=0;i<AUDIO_FRAMES_MAX*2;i++)sound=(sound^(uint16_t)audio[i])*16777619u;}
+ static void wait(unsigned n,uint8_t b){while(n--)step(b);}
+ static void press(uint8_t b){wait(3,b);wait(5,0);}
+ static uint8_t save[GAME_SAVE_SIZE],fixture[GAME_SAVE_SIZE];
+@@ -46,6 +50,7 @@
+  }
+ #endif
+  fprintf(stderr,"CPU %.3fs frames=%lu\n",(double)(clock()-start)/CLOCKS_PER_SEC,frames);
++ fprintf(stderr,"indexed=%lu rgb=%lu\n",indexed_frames,rgb_frames);
+  const char *dump=getenv("SML_SAVE_DUMP");
+  if(dump){game_export_save(save);FILE *f=fopen(dump,"wb");if(!f)return 7;bool ok=fwrite(save,1,sizeof save,f)==sizeof save;if(fclose(f)||!ok)return 7;}
+ #ifdef GB_AOT_COUNT
+--- a/stability/test-ppu-spans.c
++++ b/stability/test-ppu-spans.c
+@@ -16,8 +16,8 @@
+  else ppu_test_dmg_reference_scanline(&reference,&ctx);
+  ppu_render_scanline(&fast,&ctx);
+  unsigned base=reference.ly*GB_SCREEN_WIDTH;
+- assert(!memcmp(reference.framebuffer+base,fast.framebuffer+base,GB_SCREEN_WIDTH));
+- if(reference.cgb_mode) assert(!memcmp(reference.rgb_framebuffer+base,fast.rgb_framebuffer+base,GB_SCREEN_WIDTH*sizeof(uint32_t)));
++ if(!reference.cgb_mode)assert(!memcmp(reference.framebuffer+base,fast.framebuffer+base,GB_SCREEN_WIDTH));
++ if(reference.cgb_mode)assert(!memcmp(reference.rgb_framebuffer+base,ppu_get_framebuffer(&fast)+base,GB_SCREEN_WIDTH*sizeof(uint32_t)));
+  assert(reference.window_line==fast.window_line&&reference.window_triggered==fast.window_triggered);
+ }
+ static void directed(void){
+@@ -47,6 +47,27 @@
+  assert(fast.rgb_framebuffer[0]==0xffaabbcc); /* master priority disabled */
+  puts("Directed CGB: scroll changes, WX 0..7/166, LCDC maps/addressing, bank 1 flips and BG priority OK");
+ }
++static void palette_sequences(void){
++ ppu_init(&reference);fast=reference;
++ for(unsigned frame=0;frame<40;frame++){
++  for(unsigned y=0;y<144;y++){
++   reference.ly=fast.ly=y;reference.lcdc=fast.lcdc=0x93|((frame&1)?4:0);
++   if((y%17)==0){
++    uint16_t reg=(y&1)?0xff68:0xff6a;uint8_t addr=next(),value=next();
++    ppu_write_register(&reference,&ctx,reg,addr);ppu_write_register(&fast,&ctx,reg,addr);
++    ppu_write_register(&reference,&ctx,reg+1,value);ppu_write_register(&fast,&ctx,reg+1,value);
++   }
++   if((frame%3)==0&&y%7==0)continue;
++   reference.scx=fast.scx=next();reference.scy=fast.scy=next();
++   ppu_test_reference_scanline(&reference,&ctx);ppu_render_scanline(&fast,&ctx);
++  }
++  const uint8_t *pixels;const uint32_t *palette;
++  if(ppu_get_indexed(&fast,&pixels,&palette)){
++    for(unsigned k=0;k<160*144;k++)assert(palette[pixels[k]]==reference.rgb_framebuffer[k]);
++  }else assert(!memcmp(reference.rgb_framebuffer,ppu_get_framebuffer(&fast),sizeof reference.rgb_framebuffer));
++ }
++ puts("5760 line slots with palette changes and partial draws: exact retained RGB");
++}
+ int main(void){
+  ctx.vram=vram;ctx.oam=oam;
+  ppu_init(&reference);
+@@ -64,6 +85,7 @@
+   compare_line();
+  }
+  puts("20,000 CGB scanlines: original pixel path and tile spans identical");
++ palette_sequences();
+  for(unsigned t=0;t<20000;t++){
+   reference.cgb_mode=false;reference.ly=t%144;
+   reference.lcdc=next();reference.wx=next();reference.wy=next();reference.scx=next();reference.scy=next();
