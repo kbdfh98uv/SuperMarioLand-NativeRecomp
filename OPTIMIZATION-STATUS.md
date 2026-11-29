@@ -226,3 +226,6 @@ Clang 17 -O2, Linux x86-64 Xeon 8573C pinned CPU 3; 9 alternating real 3000-fram
 - Land 2 DX normal (.336544,.340555,.374740), candidate (.317168,.320918,.336711), median 5.77% lower.
 - ELF bytes 1731352 -> 1735448 and 3304216 -> 3308312 (includes section alignment).
 This is a candidate, not a production acceptance decision. Real 32-bit Ir/cache measurements, old-machine performance and the complete four-edition regressions are still required. The predeclared acceptance threshold is unchanged. No private inputs or generated files committed.
+
+
+Land 1 real-input validation completed: both mono reference cases and all 24 DX level cases (including held-out variant 8) for both profiles, matching reference video/audio and full SRAM. Block-generated rom.c -Os; other code -O2. Seven alternating hash-free CPU-time runs, two mono patterns and twelve DX variant-zero level entrances. Mono normal (.944,.967,.996), cache (.862,.874,.918) seconds (min, median, max), 9.62% lower. DX normal (1.453,1.479,1.527), cache (1.335,1.356,1.396), 8.32% lower. ELF file sizes unchanged: 2109104 / 3986488 bytes. Exact tested blobs ppu.h, ppu.c, gbrt.c and test-ppu-spans.c: 64a78949, f96eb358, 42823482, 43767535, matched PR source. Real 32-bit Ir/cache and physical hardware remain pending. Candidate remains separate from main.
