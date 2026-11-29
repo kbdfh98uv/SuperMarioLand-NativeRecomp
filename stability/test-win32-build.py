@@ -83,6 +83,17 @@ def launch_check(exe, cwd):
         perf=exe.parent / (cfg.stem+'.perf.csv')
         assert u.PostMessageW(windows[0],0x111,112,0)
         wait_window(lambda: perf.is_file() and len(perf.read_bytes().splitlines())>=2,'Diagnostic did not collect a full interval')
+        # Independent cache policy, with direct and forced-cache variants.
+        # Only check availability of the command on current frontend: older
+        # historical smoke tests run from their own pinned source checkout.
+        assert u.PostMessageW(windows[0],0x111,115,0)
+        def policy_seen(mode):
+            with perf.open(newline='') as stream:
+                return any(row.get('gdi_mode')==str(mode) and int(row['frames'])>0 for row in csv.DictReader(stream))
+        wait_window(lambda: policy_seen(1),'Direct cache policy not observed')
+        assert u.PostMessageW(windows[0],0x111,116,0)
+        wait_window(lambda: policy_seen(2),'Forced cache policy not observed')
+        assert u.PostMessageW(windows[0],0x111,114,0)
         assert u.PostMessageW(windows[0],0x111,111,0)
         assert u.PostMessageW(windows[0],0x111,113,0)
         def modes_seen():

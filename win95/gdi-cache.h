@@ -14,7 +14,7 @@ static bool gdi_cache_draw(H dc,Viewport v,const void *pixels,const BMP *info){
  if(cached_failed)return false;
  if(!cached_dc){
   /* Palettized display drivers may map colors differently before scaling. */
-  if(GetDeviceCaps(dc,12)*GetDeviceCaps(dc,14)<16){cached_failed=true;return false;}
+  if(GetDeviceCaps(dc,12)*GetDeviceCaps(dc,14)<15){cached_failed=true;return false;}
   cached_dc=CreateCompatibleDC(dc);
   if(cached_dc)cached_bitmap=CreateCompatibleBitmap(dc,GAME_WIDTH,GAME_HEIGHT);
   if(cached_bitmap)cached_old=SelectObject(cached_dc,cached_bitmap);

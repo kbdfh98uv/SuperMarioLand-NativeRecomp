@@ -36,6 +36,10 @@ jobs:
           cd "$RUNNER_TEMP/sml-pre-p133"
           CC=clang python3 stability/benchmark-cgb-hybrid.py --self-test
           CC=clang python3 stability/benchmark-cgb-combined.py --self-test
+      - name: GDI policy selection (ROM-free)
+        run: |
+          clang -std=c11 -O2 -Iwin95 stability/test-gdi-policy.c -o /tmp/sml-gdi-policy
+          /tmp/sml-gdi-policy
       - name: Exact APU and PCM comparisons against pre-Pentium baseline
         run: |
           git fetch --depth=1 origin 6db1d3694e8a950c4598c94c75bf1ca0cded81bd
