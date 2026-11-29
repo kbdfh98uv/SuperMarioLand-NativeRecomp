@@ -8,7 +8,7 @@ extern void ppu_test_reference_scanline(GBPPU*,GBContext*);
 extern void ppu_test_dmg_reference_scanline(GBPPU*,GBContext*);
 static GBPPU reference,fast;
 static GBContext ctx;
-static uint8_t vram[16384],oam[160];
+static uint8_t vram[16384],oam[160],wram[32768],io[129];
 static uint32_t seed=0x3d83bc11;
 static unsigned next(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;}
 static void compare_line(void){
@@ -47,6 +47,31 @@ static void directed(void){
  assert(fast.rgb_framebuffer[0]==0xffaabbcc); /* master priority disabled */
  puts("Directed CGB: scroll changes, WX 0..7/166, LCDC maps/addressing, bank 1 flips and BG priority OK");
 }
+/* Exercise all invalidation writers, including a partially completed CGB DMA. */
+static void dma_cache(void){
+ ctx.wram=wram;ctx.io=io;
+ for(unsigned model=0;model<2;model++){
+  ppu_init(&reference);ppu_init(&fast);memset(oam,0,sizeof oam);memset(wram,0,sizeof wram);
+  ctx.ppu=&fast;ctx.model=model?GB_MODEL_CGB:GB_MODEL_DMG;
+  reference.cgb_mode=fast.cgb_mode=model;reference.lcdc=fast.lcdc=0x12;reference.ly=fast.ly=20;
+  /* LCD off during explicit render/tick so a tick cannot render another line. */
+  compare_line();assert(fast.sprite_list_height==8&&!fast.sprite_counts[20]);
+  wram[0]=36;wram[1]=8;wram[2]=1;
+  gb_write8(&ctx,0xff46,0xc0);
+  if(model){gb_tick(&ctx,4);assert(ctx.dma.active&&ctx.dma.progress==1);}
+  assert(!fast.sprite_list_height);compare_line();assert(fast.sprite_counts[20]==1);
+  if(model){gb_tick(&ctx,4);assert(fast.sprite_list_height==8);gb_tick(&ctx,632);assert(!ctx.dma.active);}
+  compare_line();assert(fast.sprite_counts[20]==1);
+  gb_write8(&ctx,0xfe01,100);assert(fast.sprite_list_height==8);compare_line();
+  gb_write8(&ctx,0xfe00,0);assert(!fast.sprite_list_height);compare_line();assert(!fast.sprite_counts[20]);
+  /* First ten Y matches consume all slots even if invisible horizontally. */
+  for(unsigned i=0;i<40;i++){gb_write8(&ctx,0xfe00+i*4,36);gb_write8(&ctx,0xfe01+i*4,i<10?0:8);}
+  compare_line();assert(fast.sprite_counts[20]==10);
+  for(unsigned i=0;i<10;i++)assert(fast.sprite_indices[20][i]==i);
+  ppu_reset(&fast);assert(!fast.sprite_list_height);
+ }
+ puts("DMA partial/completed, direct Y/X write, invisible sprites and reset cache OK");
+}
 int main(void){
  ctx.vram=vram;ctx.oam=oam;
  ppu_init(&reference);
@@ -74,4 +99,16 @@ int main(void){
   fast=reference;compare_line();
  }
  puts("20,000 DMG scanlines: original tile loop and new spans identical");
+ for(unsigned model=0;model<2;model++){
+  ppu_init(&reference);ppu_init(&fast);reference.cgb_mode=fast.cgb_mode=model;
+  ctx.ppu=&fast;ctx.model=model?GB_MODEL_CGB:GB_MODEL_DMG;
+  for(unsigned frame=0;frame<100;frame++)for(unsigned y=0;y<144;y++){
+   reference.ly=fast.ly=y;reference.lcdc=fast.lcdc=0x93|((frame&1)?4:0);
+   if(y==0||((next()&15)==0))for(unsigned n=0;n<12;n++)gb_write8(&ctx,0xfe00+(next()%160),next());
+   if((next()&31)==0)reference.lcdc=fast.lcdc^=4;
+   compare_line();
+  }
+ }
+ puts("28,800 sequential lines: midframe OAM writes and size changes identical");
+ dma_cache();
 }

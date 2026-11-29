@@ -29,6 +29,10 @@ jobs:
           R=recomp/supermarioland-recomp-main/gbrecomp/runtime
           gcc -O2 -fno-builtin -std=gnu11 -DSML_PPU_TEST -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ppu-spans.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-ppu-spans
           /tmp/sml-ppu-spans
+      - name: Experimental indexed CGB differential test
+        run: CC=clang python3 stability/benchmark-cgb-hybrid.py --self-test
+      - name: Combined indexed CGB and OAM differential tests
+        run: CC=clang python3 stability/benchmark-cgb-combined.py --self-test
       - name: CRT word primitives and APU mute equivalence
         run: |
           gcc -std=c11 -O2 -fno-builtin -Iwin95 stability/test-crt-memory.c -o /tmp/sml-crt
@@ -130,6 +134,8 @@ jobs:
         run: python stability/test-importar-roms.py
       - name: Actual GDI DIB damage benchmark
         run: python stability/benchmark-gdi.py
+      - name: Indexed vs RGB GDI source benchmark
+        run: python stability/benchmark-gdi-indexed.py
       - name: Build and launch Land 2 Win32 frontends with synthetic cartridges
         shell: powershell
         run: |
@@ -137,6 +143,13 @@ jobs:
           $env:LLD_LINK = (Get-Command lld-link.exe).Source
           python stability/test-win32-build.py
           if ($LASTEXITCODE) { throw 'Synthetic Win32 build failed' }
+      - name: Build and launch combined experimental indexed frontend (synthetic)
+        shell: powershell
+        run: |
+          $env:CLANG = (Get-Command clang.exe).Source
+          $env:LLD_LINK = (Get-Command lld-link.exe).Source
+          python stability/benchmark-cgb-combined.py --win32
+          if ($LASTEXITCODE) { throw 'Combined experimental frontend failed' }
       - name: Build and launch experimental Win32 LTO Land 2 frontends
         shell: powershell
         run: |
@@ -195,3 +208,13 @@ jobs:
         run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics --tick-experiment
       - name: Tick experiment with active TIMA
         run: python3 stability/benchmark-ir32.py --synthetic --timer-workload --compiler clang --function-report --guest-count --tick-experiment
+      - name: Differential inline ALU and RAM fast paths (ELF32)
+        run: |
+          R=recomp/supermarioland-recomp-main/gbrecomp/runtime
+          PYTHONPATH=stability python3 -c "from ir32_inline import make_header; make_header('$R/src/gbrt.c','/tmp/inline-helpers.h')"
+          clang -m32 -march=i486 -mno-sse -mno-sse2 -fno-pic -fno-pie -no-pie -O2 -std=gnu11 -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -I/tmp -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ir32-inline.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-inline-test
+          /tmp/sml-inline-test
+      - name: Reproduce original GCC comparison with per-function costs
+        run: CC=gcc python3 stability/benchmark-ir32-legacy.py --synthetic
+      - name: Compare normal, LTO and small AOT instruction counts
+        run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics --inline-experiment
