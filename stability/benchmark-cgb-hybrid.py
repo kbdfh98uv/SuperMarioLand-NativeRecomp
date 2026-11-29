@@ -17,6 +17,17 @@ REL=Path('recomp/supermarioland-recomp-main/gbrecomp/runtime')
 def run(args,root,**kw):
     return sp.run([str(x) for x in args],cwd=root,check=True,**kw)
 
+def restore_pre_oam(work,patch):
+    """Restore the exact pre-cache baseline in a disposable experiment tree."""
+    if not patch.is_file():
+        raise FileNotFoundError(patch)
+    check=sp.run(['git','apply','--reverse','--check',str(patch)],cwd=work,capture_output=True)
+    if check.returncode==0:
+        run(['git','apply','--reverse',patch],work)
+    else:
+        # Already pre-cache is valid; neither direction means incompatible source.
+        run(['git','apply','--check',patch],work)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root',type=Path,default=ROOT)
@@ -32,6 +43,9 @@ def main():
         t=Path(td);candidate=t/'candidate';candidate.mkdir()
         for name in ('recomp','build','aot','stability'):
             shutil.copytree(root/name,candidate/name,ignore=shutil.ignore_patterns('local','__pycache__','*.trace','*.o','*.obj',*(['generated*','mono.c','dx.c','sml2.c','sml2dx.c'] if a.self_test else [])))
+        restore_pre_oam(candidate,root/'stability/experiments/oam-cache.patch' if (root/'stability/experiments/oam-cache.patch').is_file() else ROOT/'stability/experiments/oam-cache.patch')
+        normal=t/'normal'
+        if not a.self_test:shutil.copytree(candidate,normal)
         run(['git','apply','--check',patch],candidate)
         run(['git','apply',patch],candidate)
         flags=[cc,'-O2','-std=gnu11','-DAUDIO_SAMPLE_RATE=22050','-DMINIGB_APU_AUDIO_FORMAT_S16SYS','-Irecomp','-Ibuild/vendor','-I'+str(REL/'include')]
@@ -45,7 +59,7 @@ def main():
             cases=[('new',),('resume',)] if land2 else [(str(v),str(l),'650') for v in (0,8) for l in range(12)]
             modes=('normal','indexed','forced-rgb');expected=[]
             for mode in modes:
-                work=root if mode=='normal' else candidate
+                work=normal if mode=='normal' else candidate
                 extra=['-DFORCE_RGB'] if mode=='forced-rgb' else []
                 exe=t/(game+'-'+mode);save=exe.with_suffix('.sav');objects=[]
                 for src,opt,alias in [(REL/'src/gbrt.c','-O2',True),(Path('aot')/(game+'.c'),'-O2',False)]+([] if land2 else [(g/'rom.c','-Os',True)]):

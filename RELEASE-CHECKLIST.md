@@ -26,3 +26,13 @@ A preliminary Linux x86-64 headless run on an Intel Xeon Platinum 8573C (1479fcc
 These are one local run per mode, not statistically robust estimates, target-device FPS, or memory measurements of the Win32 frontend. AOT trades additional lookup-table memory for speed; no new engine optimization is claimed. Windows measurements can be collected with stability/benchmark-windows.ps1.
 
 No private ROM, patch, save, generated game code or playable binary is distributed. The new Linux frontend is developed independently of the Win32 binary. Its X11/ALSA build, selector, keyboard, save and configuration code are in linux/. Actual Linux audio devices and physical gamepads still require hardware validation.
+
+## Post-merge checkpoint
+
+- [x] Rebuilt the four private-input Windows executables and selector; PE32 4.0 and import metadata checked.
+- [x] Rebuilt four silent Linux executables and selector; 120/120 Xvfb frames per edition.
+- [x] Repeated 26 real Land1 reference cases and 6000 real Land2 replay frames at the pre-cache production revision.
+- [x] Recorded candidate measurements and rejected bounded deadline performance adoption; preserved its reproducible experiment.
+- [ ] Post-merge CI green on the exact final main revision.
+- [ ] Real private ELF32 acceptance measurements, physical i486/Windows 95 and real ALSA/gamepad verification.
+- [ ] Full playthroughs and final release certification.

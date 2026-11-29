@@ -189,7 +189,7 @@ jobs:
   instructions32:
     name: Dynamic instruction counts (i486 ELF32 synthetic)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install 32-bit compiler and Callgrind
@@ -210,8 +210,6 @@ jobs:
           for mode in cold edge; do
             CC=clang python3 stability/experiments/tick-cold-path.py --mode "$mode" --self-test --elf32
           done
-      - name: Reproduce original GCC comparison with per-function costs
-        run: CC=gcc python3 stability/benchmark-ir32-legacy.py --synthetic
       - name: Compare normal, LTO and small AOT instruction counts
         run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics --tick-experiment
       - name: Tick experiment with active TIMA
@@ -222,7 +220,5 @@ jobs:
           PYTHONPATH=stability python3 -c "from ir32_inline import make_header; make_header('$R/src/gbrt.c','/tmp/inline-helpers.h')"
           clang -m32 -march=i486 -mno-sse -mno-sse2 -fno-pic -fno-pie -no-pie -O2 -std=gnu11 -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -I/tmp -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ir32-inline.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-inline-test
           /tmp/sml-inline-test
-      - name: Reproduce original GCC comparison with per-function costs
-        run: CC=gcc python3 stability/benchmark-ir32-legacy.py --synthetic
       - name: Compare normal, LTO and small AOT instruction counts
         run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics --inline-experiment

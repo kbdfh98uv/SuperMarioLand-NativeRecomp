@@ -17,6 +17,17 @@ EX=ROOT/'stability/experiments'
 def run(args,root,**kw):
     return sp.run([str(x) for x in args],cwd=root,check=True,**kw)
 
+def restore_pre_oam(work,patch):
+    """Restore the exact pre-cache baseline in a disposable experiment tree."""
+    if not patch.is_file():
+        raise FileNotFoundError(patch)
+    check=sp.run(['git','apply','--reverse','--check',str(patch)],cwd=work,capture_output=True)
+    if check.returncode==0:
+        run(['git','apply','--reverse',patch],work)
+    else:
+        # Already pre-cache is valid; neither direction means incompatible source.
+        run(['git','apply','--check',patch],work)
+
 def prepare(work,mode,synthetic):
     work.mkdir()
     ignore=['local','obj_*','__pycache__','*.trace','*.o','*.obj']
@@ -24,6 +35,7 @@ def prepare(work,mode,synthetic):
     for name in ('recomp','build','aot','stability','win95','linux','compilador'):
         shutil.copytree(ROOT/name,work/name,ignore=shutil.ignore_patterns(*ignore))
     shutil.copy2(ROOT/'preparar_roms.py',work/'preparar_roms.py')
+    restore_pre_oam(work,EX/'oam-cache.patch')
     patches={'normal':[],'oam':['oam-cache.patch'],'hybrid':['cgb-indexed-hybrid.patch'],
              'combined':['cgb-indexed-hybrid.patch','cgb-hybrid-oam.patch']}
     for patch in patches[mode]:
