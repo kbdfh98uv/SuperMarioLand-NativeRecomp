@@ -36,6 +36,10 @@ static GBContext *const game = &machine.cpu;
 const uint8_t *game_shades;
 uint8_t g_joypad_buttons = 0xff, g_joypad_dpad = 0xff;
 static bool half_rate, draw_next;
+#ifdef SML_WIN_PROFILE
+uint32_t (*game_profile_now)(void);
+uint32_t game_profile_cpu,game_profile_apu;
+#endif
 
 bool game_start(void)
 {
@@ -106,8 +110,17 @@ bool game_frame(uint8_t buttons, int16_t *audio)
 
     bool draw = draw_next;
     machine.ppu.skip_pixels = !draw;
+#ifdef SML_WIN_PROFILE
+    uint32_t stamp=game_profile_now?game_profile_now():0;
+#endif
     gb_run_frame(game);
+#ifdef SML_WIN_PROFILE
+    if(game_profile_now){uint32_t t=game_profile_now();game_profile_cpu+=t-stamp;stamp=t;}
+#endif
     minigb_apu_audio_callback(game->apu, audio);
+#ifdef SML_WIN_PROFILE
+    if(game_profile_now)game_profile_apu+=game_profile_now()-stamp;
+#endif
     if (audio) {
         audio[AUDIO_SAMPLES_TOTAL] = audio[AUDIO_SAMPLES_TOTAL - 2];
         audio[AUDIO_SAMPLES_TOTAL + 1] = audio[AUDIO_SAMPLES_TOTAL - 1];

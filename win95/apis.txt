@@ -72,3 +72,12 @@ kernel32|int|FlushFileBuffers|H
 kernel32|int|SetCurrentDirectoryA|const char*
 user32|int|SetWindowTextA|H,const char*
 winmm|U|joyGetPosEx|U,void*
+gdi32|H|CreateCompatibleDC|H
+gdi32|H|CreateCompatibleBitmap|H,int,int
+gdi32|H|SelectObject|H,H
+gdi32|int|DeleteObject|H
+gdi32|int|DeleteDC|H
+gdi32|int|StretchBlt|H,int,int,int,int,H,int,int,int,int,D
+user32|H|GetDC|H
+user32|int|ReleaseDC|H,H
+gdi32|int|GetDeviceCaps|H,int

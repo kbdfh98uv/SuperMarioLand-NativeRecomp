@@ -20,4 +20,8 @@ void game_stop(void);
 void game_set_light_mode(bool enabled);
 /* audio may be NULL; APU state and guest timing are still advanced. */
 bool game_frame(uint8_t buttons, int16_t *audio);
+#ifdef SML_WIN_PROFILE
+extern uint32_t (*game_profile_now)(void);
+extern uint32_t game_profile_cpu,game_profile_apu;
+#endif
 #endif

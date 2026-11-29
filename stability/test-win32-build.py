@@ -77,6 +77,32 @@ def launch_check(exe, cwd):
         # Cross-thread window requests must not block the CI process indefinitely.
         assert u.SetWindowPos(windows[0],None,0,0,720,430,0x4014)
         wait_window(resized,'Window resize did not complete')
+        # Exercise both new performance switches and the in-process CSV on the
+        # actual synthetic Win32 frontend. A machine without audio is valid.
+        import csv
+        perf=exe.parent / (cfg.stem+'.perf.csv')
+        assert u.PostMessageW(windows[0],0x111,112,0)
+        wait_window(lambda: perf.is_file() and len(perf.read_bytes().splitlines())>=2,'Diagnostic did not collect a full interval')
+        # Independent cache policy, with direct and forced-cache variants.
+        # Only check availability of the command on current frontend: older
+        # historical smoke tests run from their own pinned source checkout.
+        assert u.PostMessageW(windows[0],0x111,115,0)
+        def policy_seen(mode):
+            with perf.open(newline='') as stream:
+                return any(row.get('gdi_mode')==str(mode) and int(row['frames'])>0 for row in csv.DictReader(stream))
+        wait_window(lambda: policy_seen(1),'Direct cache policy not observed')
+        assert u.PostMessageW(windows[0],0x111,116,0)
+        wait_window(lambda: policy_seen(2),'Forced cache policy not observed')
+        assert u.PostMessageW(windows[0],0x111,114,0)
+        assert u.PostMessageW(windows[0],0x111,111,0)
+        assert u.PostMessageW(windows[0],0x111,113,0)
+        def modes_seen():
+            with perf.open(newline='') as stream:
+                return any(row.get('fast_gdi')=='0' and row.get('batched')=='0' and int(row['frames'])>0 for row in csv.DictReader(stream))
+        wait_window(modes_seen,'Diagnostic did not observe fallback modes')
+        assert u.PostMessageW(windows[0],0x111,112,0)
+        assert u.PostMessageW(windows[0],0x111,111,0)
+        assert u.PostMessageW(windows[0],0x111,113,0)
         assert u.PostMessageW(windows[0],0x111,100,0)
         time.sleep(.2)
         # A synchronous request must also wake the indefinite paused wait.

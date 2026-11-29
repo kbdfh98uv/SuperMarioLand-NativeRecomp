@@ -47,7 +47,7 @@ else:
  if f'ROM SHA256: {digest}' not in (root/'aot'/f'{a.game}.c').read_text():
   raise SystemExit('AOT profile does not match embedded ROM; regenerate the AOT profile before building')
  files=[g/'rom.c',g/'rom_rom.c']+[r/'game.c',r/'frame-audio.c',r/'pcm.c',w/'frontend.c',vendor/'minigb_apu.c',*(runtime/'src'/x for x in ('gbrt.c','ppu.c','hwtrace.c')),w/'crt.c']
- flags+=['-DAUDIO_SAMPLE_RATE=22050','-DMINIGB_APU_AUDIO_FORMAT_S16SYS',*(f'-I{x}' for x in (r,vendor,runtime/'include',g))]
+ flags+=['-DSML_WIN_PROFILE','-DAUDIO_SAMPLE_RATE=22050','-DMINIGB_APU_AUDIO_FORMAT_S16SYS',*(f'-I{x}' for x in (r,vendor,runtime/'include',g))]
  if mono:flags+=['-DSML_MONO','-DGB_INDEXED_DMG']
  if a.game in ('sml2','sml2dx'):
   # The entire immutable ROM is already translated by the address-indexed AOT.
