@@ -8,6 +8,7 @@
 #include "presentation.h"
 #include "savefile.h"
 #include "options.h"
+#include "pacing-win.h"
 #define STYLE 0x00cf0000u /* overlapped window, resizable, minimize/maximize */
 #define FULL_STYLE 0x80000000u /* borderless popup */
 #define START_SCALE 2
@@ -23,6 +24,9 @@
 #define ID_STRETCH 108
 #define ID_STATS 109
 #define ID_GAMEPAD 110
+#define ID_FAST_GDI 111
+#define ID_DIAG 112
+#define ID_BATCH_AUDIO 113
 static H window,menu,bar; static bool paused,muted,light,mini,reset=true; static uint8_t buttons;
 static bool fullscreen,stretch,transitioning,focused,stats,gamepad=true;
 static D pad_retry,stats_start;static unsigned stats_frames,stats_draws;
@@ -30,6 +34,9 @@ static int pad_id=-1;
 static PLACEMENT old_placement;
 static int client_width=GAME_WIDTH*START_SCALE,client_height=GAME_HEIGHT*START_SCALE;
 static const char title[]=SML_WINDOW_TITLE;
+static bool fast_gdi=true,batch_audio=true;
+#include "diagnostic.h"
+#include "gdi-cache.h"
 #define OPTIONS_NAME SML_WINDOW_TITLE ".cfg"
 static void options_load(void){
  H h=CreateFileA(OPTIONS_NAME,0x80000000u,1,0,3,0x80,0);
@@ -85,16 +92,42 @@ static BMP bitmap={40,GAME_WIDTH,-GAME_HEIGHT,1,32,0,0,0,0,0,0,{0}};
 typedef struct {uint16_t tag,channels;D rate,bytes;uint16_t align,bits,extra;} WAVEFORMAT;
 #pragma pack(pop)
 typedef struct {char *data;D length,recorded,user,flags,loops;H next;D reserved;} WAVEHDR;
-static H audio; static WAVEHDR hdr[6];static int16_t buffers[6][PCM_CAPACITY*2],samples[AUDIO_FRAMES_MAX*2];static int64_t remainder; static bool priming; static unsigned lead;
+static H audio; static WAVEHDR hdr[6];
+static int16_t buffers[6][PCM_CAPACITY*4],samples[AUDIO_FRAMES_MAX*2];
+static int64_t remainder; static bool priming; static unsigned lead;
+static WAVEHDR *pending_audio;static unsigned pending_samples,pending_frames;
 static void audio_start(void){WAVEFORMAT f={1,2,AUDIO_SAMPLE_RATE,AUDIO_SAMPLE_RATE*4,4,16,0};if(waveOutOpen(&audio,(U)-1,&f,0,0,0)){audio=0;return;}for(U i=0;i<6;i++){hdr[i].data=(char*)buffers[i];hdr[i].length=sizeof buffers[i];if(!waveOutPrepareHeader(audio,&hdr[i],sizeof hdr[i]))lead++;}if(lead>3)lead=3;}
-static void audio_reset(void){if(audio)waveOutReset(audio);remainder=0;priming=false;}
-static void audio_stop(void){if(!audio)return;waveOutReset(audio);for(U i=0;i<6;i++)if(hdr[i].flags&2)waveOutUnprepareHeader(audio,&hdr[i],sizeof hdr[i]);waveOutClose(audio);}
-static void audio_frame(const FrameClock*c){if(!audio||muted||!lead)return;unsigned queued=0;WAVEHDR *h=0;for(U i=0;i<6;i++){if(hdr[i].flags&16)queued++;else if(!h&&(hdr[i].flags&2))h=&hdr[i];}if(!h)return;if(!queued&&!priming&&lead>1)priming=waveOutPause(audio)==0;unsigned n=pcm_prepare((int16_t*)h->data,samples,c,&remainder,(!priming&&queued==1)?1:queued>=4?-1:0);if(n){h->length=n*4;if(!waveOutWrite(audio,h,sizeof *h)&&priming&&queued+1>=lead){if(!waveOutRestart(audio))priming=false;else audio_reset();}}}
+static void audio_reset(void){if(audio)waveOutReset(audio);remainder=0;priming=false;pending_audio=0;pending_samples=pending_frames=0;}
+static void audio_stop(void){if(!audio)return;audio_reset();for(U i=0;i<6;i++)if(hdr[i].flags&2)waveOutUnprepareHeader(audio,&hdr[i],sizeof hdr[i]);waveOutClose(audio);}
+static void audio_frame(const FrameClock*c){
+ if(!audio||muted||!lead)return;
+ unsigned queued=0;WAVEHDR *h=0;
+ for(U i=0;i<6;i++){if(hdr[i].flags&16)queued++;else if(!h&&(hdr[i].flags&2))h=&hdr[i];}
+ if(!pending_audio){if(!h){if(diagnostic)diag_dropped++;return;}pending_audio=h;pending_samples=pending_frames=0;}
+ h=pending_audio;
+ unsigned group=batch_audio?2:1, target=batch_audio&&lead>2?2:lead;
+ int correction=(!priming&&queued==1)?1:queued*group>=4?-1:0;
+ unsigned n=pcm_prepare((int16_t*)h->data+pending_samples*2,samples,c,&remainder,correction);
+ if(!n){pending_audio=0;pending_samples=pending_frames=0;return;}
+ pending_samples+=n;++pending_frames;
+ if(pending_frames<group)return;
+ if(!queued&&!priming){if(diagnostic)diag_starved++;if(target>1)priming=waveOutPause(audio)==0;}
+ h->length=pending_samples*4;pending_audio=0;pending_samples=pending_frames=0;
+ if(!waveOutWrite(audio,h,sizeof *h)){
+  if(diagnostic)diag_writes++;
+  if(priming&&queued+1>=target){if(!waveOutRestart(audio))priming=false;else audio_reset();}
+ }else{if(diagnostic)diag_dropped++;audio_reset();}
+}
+static void draw_viewport(H dc,Viewport v);
 static void present(void){InvalidateRect(window,0,0);UpdateWindow(window);}
 static void present_frame(void){
+ cached_valid=false;
  RECT client;if(!GetClientRect(window,&client))return;
  Viewport v=viewport_for(client.right,client.bottom,stretch);
  if(v.w<=0||v.h<=0)return;
+ /* Routine frame: avoid routing the entire blit through synchronous WM_PAINT.
+    Resize, exposure and margin repair still use the normal paint path. */
+ if(fast_gdi){H dc=GetDC(window);if(dc){draw_viewport(dc,v);ReleaseDC(window,dc);return;}}
  RECT damage={v.x,v.y,v.x+v.w,v.y+v.h};
  InvalidateRect(window,&damage,0);UpdateWindow(window);
 }
@@ -159,6 +192,12 @@ static void paint_game(H h,H dc,RECT damage){
  black_rect(dc,dirty,0,v.y,v.x,v.y+v.h);black_rect(dc,dirty,v.x+v.w,v.y,w,v.y+v.h);
  if(!FRAME_PIXELS){black_rect(dc,dirty,0,0,w,hg);return;}
  if(!viewport_intersection(dirty,v).w)return;
+ draw_viewport(dc,v);
+}
+static void draw_viewport(H dc,Viewport v){
+ if(!FRAME_PIXELS)return;
+ if(fast_gdi&&(v.w>GAME_WIDTH||v.h>GAME_HEIGHT)&&gdi_cache_draw(dc,v,FRAME_PIXELS,&bitmap)){if(diagnostic)diag_cached++;return;}
+ if(diagnostic)diag_direct++;
  if(v.w==GAME_WIDTH&&v.h==GAME_HEIGHT)
   SetDIBitsToDevice(dc,v.x,v.y,GAME_WIDTH,GAME_HEIGHT,0,0,0,GAME_HEIGHT,FRAME_PIXELS,&bitmap,0);
  else {
@@ -167,17 +206,17 @@ static void paint_game(H h,H dc,RECT damage){
  }
 }
 static void set_stretch(bool on){stretch=on;check(ID_ASPECT,!stretch);check(ID_STRETCH,stretch);present();}
-static void command(U id){switch(id){case ID_PAUSE:paused=!paused;check(id,paused);audio_reset();break;case ID_RESET:game_start();paused=false;check(ID_PAUSE,false);audio_reset();present();break;case ID_MUTE:muted=!muted;check(id,muted);audio_reset();break;case ID_LIGHT:light=!light;game_set_light_mode(light);check(id,light);break;case ID_STATS:stats=!stats;check(id,stats);stats_reset();break;case ID_GAMEPAD:gamepad=!gamepad;check(id,gamepad);pad_id=-1;pad_retry=timeGetTime()-1000;break;case ID_FULLSCREEN:toggle_fullscreen();break;case ID_ASPECT:set_stretch(false);break;case ID_STRETCH:set_stretch(true);break;case ID_HELP:audio_reset();MessageBoxA(window,"Flechas: moverse\nX: A (saltar)\nZ: B (correr/disparar)\nEnter: Start\nMayus: Select\nP o Esc: pausa\nF2: modo ligero\nF3: original 10:9 / estirar\nF4: FPS\nMando: botones 1/2 A/B, 3/4 Select/Start\nF11: pantalla completa","Controles",0);break;}reset=true;}
+static void command(U id){switch(id){case ID_PAUSE:paused=!paused;check(id,paused);audio_reset();break;case ID_RESET:cached_valid=false;game_start();paused=false;check(ID_PAUSE,false);audio_reset();present();break;case ID_MUTE:muted=!muted;check(id,muted);audio_reset();break;case ID_LIGHT:light=!light;game_set_light_mode(light);check(id,light);break;case ID_STATS:stats=!stats;check(id,stats);stats_reset();break;case ID_FAST_GDI:fast_gdi=!fast_gdi;gdi_cache_release();check(id,fast_gdi);present();break;case ID_BATCH_AUDIO:batch_audio=!batch_audio;audio_reset();check(id,batch_audio);break;case ID_DIAG:diag_toggle();check(id,diagnostic!=0);break;case ID_GAMEPAD:gamepad=!gamepad;check(id,gamepad);pad_id=-1;pad_retry=timeGetTime()-1000;break;case ID_FULLSCREEN:toggle_fullscreen();break;case ID_ASPECT:set_stretch(false);break;case ID_STRETCH:set_stretch(true);break;case ID_HELP:audio_reset();MessageBoxA(window,"Flechas: moverse\nX: A (saltar)\nZ: B (correr/disparar)\nEnter: Start\nMayus: Select\nP o Esc: pausa\nF2: modo ligero\nF3: original 10:9 / estirar\nF4: FPS\nF5: GDI rapido\nF6: diagnostico CSV\nF7: audio agrupado\nMando: botones 1/2 A/B, 3/4 Select/Start\nF11: pantalla completa","Controles",0);break;}reset=true;}
 static U key(U k){switch(k){case 0x25:return PAD_LEFT;case 0x26:return PAD_UP;case 0x27:return PAD_RIGHT;case 0x28:return PAD_DOWN;case 'X':return PAD_A;case 'Z':return PAD_B;case 13:return PAD_START;case 16:return PAD_SELECT;default:return 0;}}
 static L WINAPI proc(H h,U msg,U wp,L lp){switch(msg){case 15:{PAINT p;H dc=BeginPaint(h,&p);paint_game(h,dc,p.rect);EndPaint(h,&p);return 0;}
 case 0x14:return 1; /* paint_game covers the entire client area */
 case 0x02e0:{if(!fullscreen&&!transitioning){RECT *suggested=(RECT*)lp;RECT r=outer_rect(wp&0xffff,client_width,client_height);SetWindowPos(h,0,suggested->left,suggested->top,r.right-r.left,r.bottom-r.top,0x14);}return 0;}
 case 5:mini=wp==1;reset=true;if(mini){buttons=0;audio_reset();}else if(!fullscreen&&!transitioning){RECT c;if(GetClientRect(h,&c)){client_width=c.right;client_height=c.bottom;}}InvalidateRect(h,0,0);return 0;
-case 0x100:buttons|=key(wp);if(!(lp&(1L<<30))){if(wp=='P'||wp==27)command(ID_PAUSE);else if(wp==0x70)command(ID_HELP);else if(wp==0x71)command(ID_LIGHT);else if(wp==0x72)command(stretch?ID_ASPECT:ID_STRETCH);else if(wp==0x73)command(ID_STATS);else if(wp==0x7a)command(ID_FULLSCREEN);}return 0;
+case 0x100:buttons|=key(wp);if(!(lp&(1L<<30))){if(wp=='P'||wp==27)command(ID_PAUSE);else if(wp==0x70)command(ID_HELP);else if(wp==0x71)command(ID_LIGHT);else if(wp==0x72)command(stretch?ID_ASPECT:ID_STRETCH);else if(wp==0x73)command(ID_STATS);else if(wp==0x74)command(ID_FAST_GDI);else if(wp==0x75)command(ID_DIAG);else if(wp==0x76)command(ID_BATCH_AUDIO);else if(wp==0x7a)command(ID_FULLSCREEN);}return 0;
 case 0x101:buttons&=~key(wp);return 0;
 case 7:focused=true;pad_retry=timeGetTime()-1000;return 0;
 case 8:focused=false;buttons=0;return 0;
-case 0x7e:reset=true;if(fullscreen&&!transitioning)place_fullscreen(h);InvalidateRect(h,0,0);return 0;
+case 0x7e:gdi_cache_release();reset=true;if(fullscreen&&!transitioning)place_fullscreen(h);InvalidateRect(h,0,0);return 0;
 case 0x111:command(wp&0xffff);return 0;
 case 0x211:case 0x231:audio_reset();buttons=0;break;
 case 0x212:case 0x232:reset=true;break;
@@ -265,10 +304,21 @@ game_set_light_mode(light);
  for(U i=0;i<4;i++)bitmap.colors[i]=dmg_palette[i]&0xffffff;
 #endif
  H instance=GetModuleHandleA(0);WC wc={0};wc.proc=proc;wc.instance=instance;wc.cursor=LoadCursorA(0,(const char*)32512);wc.name="MarioLand95";if(!RegisterClassA(&wc))return 2;
- bar=CreateMenu();menu=CreatePopupMenu();AppendMenuA(menu,0,ID_PAUSE,"&Pausa\tP / Esc");AppendMenuA(menu,0,ID_RESET,"&Reiniciar");AppendMenuA(menu,muted?8:0,ID_MUTE,"&Silenciar");AppendMenuA(menu,light?8:0,ID_LIGHT,"Modo &ligero\tF2");AppendMenuA(bar,0x10,(U)menu,"&Juego");AppendMenuA(menu,0,ID_FULLSCREEN,"Pantalla &completa\tF11");AppendMenuA(menu,stretch?0:8,ID_ASPECT,"Proporcion &original 10:9\tF3");AppendMenuA(menu,stretch?8:0,ID_STRETCH,"&Estirar a todo el espacio\tF3");AppendMenuA(menu,0,ID_STATS,"&FPS\tF4");AppendMenuA(menu,8,ID_GAMEPAD,"&Mando");AppendMenuA(menu,0,ID_HELP,"&Controles");int initial_w=client_width,initial_h=client_height;RECT r=outer_rect(0,initial_w,initial_h);window=CreateWindowExA(0,wc.name,title,STYLE,(int)0x80000000,(int)0x80000000,r.right-r.left,r.bottom-r.top,0,bar,instance,0);if(!window)return 3;
+ bar=CreateMenu();menu=CreatePopupMenu();AppendMenuA(menu,0,ID_PAUSE,"&Pausa\tP / Esc");AppendMenuA(menu,0,ID_RESET,"&Reiniciar");AppendMenuA(menu,muted?8:0,ID_MUTE,"&Silenciar");AppendMenuA(menu,light?8:0,ID_LIGHT,"Modo &ligero\tF2");AppendMenuA(bar,0x10,(U)menu,"&Juego");AppendMenuA(menu,0,ID_FULLSCREEN,"Pantalla &completa\tF11");AppendMenuA(menu,stretch?0:8,ID_ASPECT,"Proporcion &original 10:9\tF3");AppendMenuA(menu,stretch?8:0,ID_STRETCH,"&Estirar a todo el espacio\tF3");AppendMenuA(menu,0,ID_STATS,"&FPS\tF4");AppendMenuA(menu,8,ID_GAMEPAD,"&Mando");AppendMenuA(menu,8,ID_FAST_GDI,"GDI rapido\tF5");AppendMenuA(menu,0,ID_DIAG,"Diagnostico CSV\tF6");AppendMenuA(menu,8,ID_BATCH_AUDIO,"Audio agrupado\tF7");AppendMenuA(menu,0,ID_HELP,"&Controles");int initial_w=client_width,initial_h=client_height;RECT r=outer_rect(0,initial_w,initial_h);window=CreateWindowExA(0,wc.name,title,STYLE,(int)0x80000000,(int)0x80000000,r.right-r.left,r.bottom-r.top,0,bar,instance,0);if(!window)return 3;
  /* Correct non-client sizing even if a theme/DPI changed the menu metrics. */
  RECT client,wr; if(GetClientRect(window,&client)&&GetWindowRect(window,&wr))SetWindowPos(window,0,0,0,wr.right-wr.left+initial_w-client.right,wr.bottom-wr.top+initial_h-client.bottom,0x16);
  present();ShowWindow(window,1);audio_start();bool fine=timeBeginPeriod(1)==0, timer_active=true;FrameClock clock={.frequency=1000000};D last_save=timeGetTime();
- for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){if(timer_active){if(fine)timeEndPeriod(1);fine=false;timer_active=false;}reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,WAIT_ALL_INPUT);continue;}if(!timer_active){fine=timeBeginPeriod(1)==0;timer_active=true;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);if(stats)stats_reset();reset=false;}if(t>=clock.deadline){bool drawn=game_frame(buttons|joystick(),(!muted&&audio&&lead)?samples:NULL);if(drawn)present_frame();stats_frame(drawn);audio_frame(&clock);if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();}advance_clock(&clock,t,now());}else{D ms=(D)((clock.deadline-t+999)/1000);MsgWaitForMultipleObjects(0,0,0,ms,WAIT_ALL_INPUT);}}
- done:if(fine)timeEndPeriod(1);audio_stop();bool saved=store_save();options_store();unlock_save();game_stop();if(!saved){MessageBoxA(0,"No se pudo guardar la partida. Revisa el espacio y los permisos de la carpeta. La copia anterior se conserva cuando es posible.",title,16);return 4;}return 0;}
+ for(;;){MSG m;for(U i=0;i<32&&PeekMessageA(&m,0,0,0,1);i++){if(m.message==0x12)goto done;TranslateMessage(&m);DispatchMessageA(&m);}if(paused||mini){if(timer_active){if(fine)timeEndPeriod(1);fine=false;timer_active=false;}reset=true;if(!PeekMessageA(&m,0,0,0,0))MsgWaitForMultipleObjects(0,0,0,0xffffffff,WAIT_ALL_INPUT);continue;}if(!timer_active){fine=timeBeginPeriod(1)==0;timer_active=true;}int64_t t=now();if(reset){configure_clock(&clock,t,0,0,true);if(stats)stats_reset();reset=false;}if(t>=clock.deadline){
+ bool drawn=game_frame(buttons|joystick(),(!muted&&audio&&lead)?samples:NULL);
+ D stamp=diagnostic?timeGetTime():0;
+ if(drawn)present_frame();
+ if(diagnostic){D end=timeGetTime();diag_paint+=end-stamp;stamp=end;diag_frames++;diag_draws+=drawn;}
+ audio_frame(&clock);
+ if(diagnostic){diag_audio+=timeGetTime()-stamp;}
+ stats_frame(drawn);
+ if((D)(timeGetTime()-last_save)>=5000){last_save=timeGetTime();store_save();if(diagnostic)diag_save+=timeGetTime()-last_save;}
+ int64_t finished=now();if(diagnostic&&finished>clock.deadline+clock.period)diag_late++;
+ win_advance_clock(&clock,t,finished);diag_report(batch_audio);
+ }else{D delta=(D)(clock.deadline-t);D ms=(delta+999u)/1000u;D stamp=diagnostic?timeGetTime():0;MsgWaitForMultipleObjects(0,0,0,ms,WAIT_ALL_INPUT);if(diagnostic)diag_wait+=timeGetTime()-stamp;}}
+ done:diag_stop();gdi_cache_release();if(fine)timeEndPeriod(1);audio_stop();bool saved=store_save();options_store();unlock_save();game_stop();if(!saved){MessageBoxA(0,"No se pudo guardar la partida. Revisa el espacio y los permisos de la carpeta. La copia anterior se conserva cuando es posible.",title,16);return 4;}return 0;}
 void entry(void){exit(run());}

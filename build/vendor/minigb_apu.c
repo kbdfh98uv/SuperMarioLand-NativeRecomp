@@ -120,6 +120,24 @@ static void update_sweep(struct chan *c)
 	}
 }
 
+/* The quotient is usually zero; retain exact unsigned division on the
+ * uncommon large or wrapped delta. Avoid slow i486/Pentium DIV on common edges. */
+static inline uint32_t edge_weight(uint32_t delta, uint32_t inc)
+{
+    return delta < inc ? 0 : delta == inc && inc ? 1 : delta / inc;
+}
+
+/* Eight consecutive samples can share a value only before every hardware
+ * boundary. Checking at fixed block starts bounds the unsuccessful-test cost. */
+static inline bool block_safe(uint32_t counter, uint32_t inc)
+{
+    return counter <= FREQ_INC_REF && inc <= (FREQ_INC_REF-counter)/8u;
+}
+static inline bool len_safe(const struct chan *c){return !c->len.enabled || block_safe(c->len.counter,c->len.inc);}
+static inline void mix_eight(audio_sample_t *s,int32_t value,unsigned l,unsigned r){
+    int32_t left=value*(int32_t)l,right=value*(int32_t)r;
+    for(unsigned j=0;j<16;j+=2){s[j]+=left;s[j+1]+=right;}
+}
 static void update_square(struct minigb_apu_ctx *ctx, audio_sample_t *samples,
 		const bool ch2)
 {
@@ -130,7 +148,19 @@ static void update_square(struct minigb_apu_ctx *ctx, audio_sample_t *samples,
 
 	set_note_freq(c);
 
+	const unsigned gain_l = c->on_left * ctx->vol_l, gain_r = c->on_right * ctx->vol_r;
 	for (uint_fast16_t i = 0; i < AUDIO_NSAMPLES; i += 2) {
+        if (!(i&15) && i+16<=AUDIO_NSAMPLES && c->enabled && c->volume &&
+            len_safe(c) && block_safe(c->env.counter,c->env.inc) &&
+            (ch2 || block_safe(c->sweep.counter,c->sweep.inc)) &&
+            block_safe(c->freq_counter,c->freq_inc)) {
+            if(c->len.enabled)c->len.counter+=8*c->len.inc;
+            c->env.counter+=8*c->env.inc;
+            if(!ch2)c->sweep.counter+=8*c->sweep.inc;
+            c->freq_counter+=8*c->freq_inc;
+            if(samples)mix_eight(samples+i,c->val*c->volume/4,gain_l,gain_r);
+            i+=14;continue;
+        }
 		update_len(ctx, c);
 		if (!c->enabled)
 			return;
@@ -148,7 +178,7 @@ static void update_square(struct minigb_apu_ctx *ctx, audio_sample_t *samples,
 
 		while (update_freq(c, &pos)) {
 			c->square.duty_counter = (c->square.duty_counter + 1) & 7;
-			if (samples) sample += ((pos - prev_pos) / c->freq_inc) * c->val;
+			if (samples) sample += edge_weight(pos - prev_pos, c->freq_inc) * c->val;
 			c->val = (c->square.duty & (1 << c->square.duty_counter)) ?
 				VOL_INIT_MAX / MAX_CHAN_VOLUME :
 				VOL_INIT_MIN / MAX_CHAN_VOLUME;
@@ -159,8 +189,8 @@ static void update_square(struct minigb_apu_ctx *ctx, audio_sample_t *samples,
 			sample += c->val;
 			sample *= c->volume;
 			sample /= 4;
-			samples[i + 0] += sample * c->on_left * ctx->vol_l;
-			samples[i + 1] += sample * c->on_right * ctx->vol_r;
+			samples[i + 0] += sample * (int)gain_l;
+			samples[i + 1] += sample * (int)gain_r;
 		}
 	}
 }
@@ -189,7 +219,20 @@ static void update_wave(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 	set_note_freq(c);
 	c->freq_inc *= 2;
 
+	const unsigned gain_l = c->on_left * ctx->vol_l, gain_r = c->on_right * ctx->vol_r;
 	for (uint_fast16_t i = 0; i < AUDIO_NSAMPLES; i += 2) {
+        if (!(i&15) && i+16<=AUDIO_NSAMPLES && c->enabled &&
+            len_safe(c) && block_safe(c->freq_counter,c->freq_inc)) {
+            if(c->len.enabled)c->len.counter+=8*c->len.inc;
+            c->freq_counter+=8*c->freq_inc;
+            c->wave.sample=wave_sample(ctx,c->val,c->volume);
+            if(samples){
+                audio_sample_t sample=(audio_sample_t)(((int)c->wave.sample-8)*(AUDIO_SAMPLE_MAX/64));
+                int32_t value=sample;unsigned shift=c->volume+1;
+                mix_eight(samples+i,(value+(value<0?(int32_t)((1u<<shift)-1):0))>>shift,gain_l,gain_r);
+            }
+            i+=14;continue;
+        }
 		update_len(ctx, c);
 		if (!c->enabled)
 			return;
@@ -202,7 +245,7 @@ static void update_wave(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 
 		while (update_freq(c, &pos)) {
 			c->val = (c->val + 1) & 31;
-			if (samples) sample += ((pos - prev_pos) / c->freq_inc) *
+			if (samples) sample += edge_weight(pos - prev_pos, c->freq_inc) *
 				((audio_sample_t)c->wave.sample - 8) *
 					(AUDIO_SAMPLE_MAX/64);
 			c->wave.sample = wave_sample(ctx, c->val, c->volume);
@@ -212,15 +255,14 @@ static void update_wave(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 		if (samples) {
 			sample += ((audio_sample_t)c->wave.sample - 8) *
 					(audio_sample_t)(AUDIO_SAMPLE_MAX/64);
-			{
-				/* First element is unused. */
-				audio_sample_t div[] = { AUDIO_SAMPLE_MAX, 1, 2, 4 };
-				sample = sample / (div[c->volume]);
-			}
-	
-			sample /= 4;
-			samples[i + 0] += sample * c->on_left * ctx->vol_l;
-			samples[i + 1] += sample * c->on_right * ctx->vol_r;
+			/* Nested signed truncations by powers of two are equivalent to
+			 * one signed division; volume is nonzero and is at most 3. */
+			unsigned shift = c->volume + 1;
+			int32_t value = sample;
+			int32_t bias = value < 0 ? (1u << shift) - 1u : 0;
+			sample = (audio_sample_t)((value + bias) >> shift);
+			samples[i + 0] += sample * (int)gain_l;
+			samples[i + 1] += sample * (int)gain_r;
 		}
 	}
 }
@@ -245,7 +287,17 @@ static void update_noise(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 		c->freq_inc = freq * (uint32_t)(FREQ_INC_REF / AUDIO_SAMPLE_RATE);
 	}
 
+	const unsigned gain_l = c->on_left * ctx->vol_l, gain_r = c->on_right * ctx->vol_r;
 	for (uint_fast16_t i = 0; i < AUDIO_NSAMPLES; i += 2) {
+        if (!(i&15) && i+16<=AUDIO_NSAMPLES && c->enabled && c->volume &&
+            len_safe(c) && block_safe(c->env.counter,c->env.inc) &&
+            block_safe(c->freq_counter,c->freq_inc)) {
+            if(c->len.enabled)c->len.counter+=8*c->len.inc;
+            c->env.counter+=8*c->env.inc;
+            c->freq_counter+=8*c->freq_inc;
+            if(samples)mix_eight(samples+i,c->val*c->volume/4,gain_l,gain_r);
+            i+=14;continue;
+        }
 		update_len(ctx, c);
 		if (!c->enabled)
 			return;
@@ -274,7 +326,7 @@ static void update_noise(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 					VOL_INIT_MIN / MAX_CHAN_VOLUME;
 			}
 
-			if (samples) sample += ((pos - prev_pos) / c->freq_inc) * c->val;
+			if (samples) sample += edge_weight(pos - prev_pos, c->freq_inc) * c->val;
 			prev_pos = pos;
 		}
 
@@ -282,8 +334,8 @@ static void update_noise(struct minigb_apu_ctx *ctx, audio_sample_t *samples)
 			sample += c->val;
 			sample *= c->volume;
 			sample /= 4;
-			samples[i + 0] += sample * c->on_left * ctx->vol_l;
-			samples[i + 1] += sample * c->on_right * ctx->vol_r;
+			samples[i + 0] += sample * (int)gain_l;
+			samples[i + 1] += sample * (int)gain_r;
 		}
 	}
 }
