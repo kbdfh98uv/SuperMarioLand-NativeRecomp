@@ -157,6 +157,9 @@ typedef struct GBPPU {
 
     /* Frame complete flag */
     bool frame_ready;
+    uint8_t sprite_list_height; /* zero = invalid */
+    uint8_t sprite_counts[144];
+    uint8_t sprite_indices[144][10];
 } GBPPU;
 
 /* ============================================================================
