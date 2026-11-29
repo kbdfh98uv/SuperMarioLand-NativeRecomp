@@ -33,21 +33,24 @@ for width,height in [(800,600),(1920,1080)]:
     bmp=dib(dc,c.byref(targetinfo),0,c.byref(bits),None,0);assert bmp and bits.value
     prev=select(dc,bmp);assert prev
     black=brush(4);assert black;assert stretchmode(dc,3)
-    results=[[],[]];expected=None
+    results=[[],[]];cpu=[[],[]];expected=None
+    frames=600
     try:
         for i in range(9):
             for mode in ((0,1) if i%2==0 else (1,0)):
                 c.memset(bits,0x77,width*height*4)
                 for rect in margins:assert fill(dc,c.byref(rect),black)
-                assert flush();start=time.process_time()
-                for frame in range(120):
+                assert flush();start_cpu=time.process_time_ns();start=time.perf_counter_ns()
+                for frame in range(frames):
                     source[0]=0xff000000|(frame*65537)
                     if mode==0:
                         for rect in margins:assert fill(dc,c.byref(rect),black)
                     assert stretch(dc,x,y,vw,vh,0,0,160,144,source,c.byref(srcinfo),0,0x00cc0020)>0
-                assert flush();results[mode].append(time.process_time()-start)
+                assert flush();results[mode].append((time.perf_counter_ns()-start)/1e9)
+                cpu[mode].append((time.process_time_ns()-start_cpu)/1e9)
                 data=c.string_at(bits,width*height*4)
                 if expected is None:expected=data
                 assert data==expected,'GDI destination differs'
-        print(f'{width}x{height}: original {statistics.median(results[0]):.6f}s clipped {statistics.median(results[1]):.6f}s; removed {width*height-vw*vh} margin pixels per frame; equal destination',flush=True)
+        print(f'{width}x{height}: {frames} frames, QPC elapsed medians original {statistics.median(results[0]):.6f}s clipped {statistics.median(results[1]):.6f}s; CPU medians {statistics.median(cpu[0]):.6f}s / {statistics.median(cpu[1]):.6f}s; removed {width*height-vw*vh} margin pixels per frame; equal destination',flush=True)
+        print('QPC samples:',results,'CPU samples:',cpu,flush=True)
     finally:select(dc,prev);delete(bmp);deletedc(dc)

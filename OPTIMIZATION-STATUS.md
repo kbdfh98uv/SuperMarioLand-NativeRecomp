@@ -135,3 +135,54 @@ PR #10 preserves the exact previous normal generated bodies; its synthetic Linux
 3. Physical i486/Win95 execution and performance, actual Win32 display/audio/input tests, Linux ALSA audio and full playthroughs of all four games remain unverified. No 32-bit Linux development runtime or Wine in this host. Final release certification requires those checks on the intended devices. Cross-link and metadata checks alone are insufficient. Source builds are ready for further validation, not a certified final release.
 
 CI evidence: PR #9 46190951659; fixed main 46191632414; PR #10 46191952229 — all successful Linux and Windows. Check the latest main workflow before resuming.
+
+
+## Second external audit (2026-11-28): measurement correction
+
+The external audit highlights that x86-64 host CPU-time rejections do not establish the behavior of i486 cdecl builds. Reopen ABI-sensitive experiments after measuring dynamic host instructions in an actual ELF32 i386 executable compiled with -march=i486. Count Ir in the frame region with Callgrind, excluding hash calculation, process startup and save I/O. This remains a proxy, not CPU cycles, cache costs, or physical Windows performance.
+
+New benchmark: stability/benchmark-ir32.py. CI uses disposable synthetic cartridges with ALU, WRAM and HRAM traffic, 60 new + 60 resumed frames, all profile hashes/SRAM checked separately. Local real-input mode uses the existing private Land 2 generated sources and 1500+1500 frames, without uploading them. Example: python3 stability/benchmark-ir32.py --game sml2; add --runtime-variant /tmp/candidate.c to compare another runtime. Requires GCC multilib, Valgrind and 32-bit loader debug symbols. Synthetic findings must not be presented as game measurements.
+
+GDI benchmark now uses 600 frames per sample, high-resolution monotonic elapsed time (QPC on Windows), plus separate process CPU-time samples. The previous single 15.6 ms CPU-timer step is insufficient evidence of a reliable speedup. Pixel-equivalence and removed margin work remain valid; no production rendering changes in this phase.
+
+Next: verify this measurement infrastructure in CI, run actual private inputs when a 32-bit environment is available, reconsider ALU/LDH/io-pointer caching and the tick fast path by instruction count before a general deadline scheduler. Benchmark sprite-dense Land 1 DX scenes separately. Physical target-device measurement and integer scaling remain open. No new performance claims before data.
+
+
+### Audit follow-up: target-proxy controls and predeclared gate
+
+First GCC ELF32 non-PIE synthetic run 46201994364 successfully measured normal/LTO/small Ir: DMG 165110332 / 148520570 / 185358584; CGB 194226994 / 177672040 / 214475246. LTO decreases Ir 10.05% / 8.52%; compact increases Ir 12.26% / 10.43%. Synthetic only; these are NOT game results and do not change defaults.
+
+Revised proxy uses Clang by default, explicit -fno-pic -fno-pie, -no-pie, -march=i486, no SSE, freestanding, no stack protector, function/data sections, fixed ELF32 ET_EXEC verification. LTO uses LLD; benchmark-only non-LTO object wraps executable memcpy/memset/memcmp references with the exact win95/crt-memory.h implementations. Host loader, system calls and other C-library/compiler-runtime helpers remain Linux, not Win32. Report executable .text separately from file bytes (debug/data), Ir, Bc, Bi, Bcm/Bim, I1mr, D1mr/D1mw. Separate I1/D1 8 KiB each, 4 ways, 16-byte lines; selectable 4/8/16 KiB. This is a sensitivity model, not the unified cache or branch behavior of a real 486. Bc counts executed conditional branches, NOT taken branches; Bcm/Bim are simulated predictor misses, not 486 timings. --trace-dir optionally keeps uncompressed instruction/jump dumps and objdump disassembly locally for future dynamic taken-branch/mul/div analysis. Do not claim those counts until a parser has been validated against known execution sequences. Never upload private traces/disassembly.
+
+Predeclared screening rule for a speed-oriented candidate: at least 5% fewer Ir in EACH real Land 2 edition, no more than 2% increase in .text, I1 misses no more than 5% higher at the same simulated configuration, identical video/audio/SRAM and targeted state regressions. Synthetic passes only nominate candidates. Compare other instruction mixes and caches, use physical target measurements before changing defaults; size-oriented optional profile has a different tradeoff. Threshold is deliberately conservative and not a hardware-cycle model. One deterministic measured new/resume pair per configuration, separate hash validation. If Callgrind cannot run on a host, native perf or QEMU-user/plugin are future alternate measurement backends, not implemented or needed for current CI.
+
+Historical GCC run used -fno-pie and -no-pie; do not assume PIC overhead was present. No function-level dump was retained in the original job. Reproduce with stability/benchmark-ir32-legacy.py --synthetic, same engine, compiler flags and workloads, printing exclusive per-function costs and PIC/PIE macro status. Revised threshold allows at most 2% .text growth, fixed before real-input results. LTO can absorb functions into callers, so changes in exclusive function counts are not causal decompositions; inclusive counts overlap and must not be summed. The Clang measurement remains independent.
+
+
+### Guest-opcode denominator and compiler resources
+
+Run 46203976224 passed all three jobs. Each 60-frame synthetic phase has 526679 physical gb_tick calls and 117038 each gb_read8/gb_write8 calls, in both GCC and Clang modes. The synthetic loop contains exactly two data reads and two data writes per iteration, so equality is expected; the counts are not representative of the real game's instruction mix. GCC and Clang LTO tick self counts are distinct (32100899 vs 32100839 for DMG; equal only when rounded to 60.95 per call). The revised Clang proxy measured DMG normal/LTO 167233364/146166794 Ir, .text 26126/25723, I1mr 1714/1384; DX 199061192/176163766 Ir, .text 26190/25627, I1mr 54378/1898. Synthetic cache conflicts/layout dominate these tiny workloads; no approval of real-game LTO yet.
+
+--guest-count uses an independent diagnostic executable with existing GB_AOT_COUNT HIT/MISS and a conditional interpreter opcode counter. Counted and uncounted hashes/SRAM must match, and only uncounted binaries run under Callgrind. MISS counts fallback entries, not interpreted instructions. The denominator is AOT hits plus interpreter decoded opcodes in Land 2; not ticks and not a validated all-instruction denominator for Land 1 block code. Diagnostic x86-64 local real-input runs (Clang -O2, private inputs, 1500 frames per phase) matched uncounted video/audio/SRAM:
+
+| Edition/phase | AOT hits | Fallback entries | Interpreter opcodes |
+|---|---:|---:|---:|
+| Land 2 new | 5038555 | 60000 | 126000 |
+| Land 2 resume | 5038362 | 60000 | 126000 |
+| Land 2 DX new | 6188387 | 54760 | 114996 |
+| Land 2 DX resume | 6194799 | 54760 | 114996 |
+
+These are guest diagnostic counts, NOT measured 32-bit host instructions or native/guest ratios for real games. The private local host lacks Valgrind and i386 development files and rejects a minimal static ELF32 executable with Exec format error. Do not upload ROMs, patches, generated sources or binaries to public CI. On a compatible local Linux x86 host with multilib, Clang/LLD, Valgrind and GNU time, prepare private Land 2 inputs and run python3 stability/benchmark-ir32.py --function-report --guest-count --build-metrics. GNU time reports elapsed time and peak child RSS for each serial compile/remaining-sources-plus-link stage, not summed concurrent memory and not exclusively linker RSS. Real-input text/I1 acceptance gate remains unchanged. Land 1 requires a separate block-code opcode counter and frame-only profile around coverage.c game_frame calls, preserving -Os on rom.c, and all 26 reference cases; that implementation is still pending. Selective inlining and deadline candidates remain pending until comparable real-game host data. No production default change.
+
+
+### Real-input interpreter histogram and optional RAM profile experiment
+
+Each row of the real-input table above represents 1500 frames; total 3000 per edition. Guest decoded opcodes per frame 3442.9723 / 4204.3927 (Land 2 / DX). These counts are not physical tick counts: HALT, IRQ and DMA can add or aggregate ticks. Synthetic CPU duty is much higher; do not extrapolate the synthetic function mix.
+
+New optional diagnostic GB_INTERP_PC_HIST (with GB_AOT_COUNT), exposed via --guest-count --pc-hist, records the pre-fetch PC without extra bus reads. Reset just before replay. Sum must equal interpreted opcode count. Real-input histogram and existing GB_AOT_PROFILE trace both confirmed all interpreted opcodes are in one HRAM OAM DMA routine: six PCs, two repeated 40 times per invocation. Land 2 1500 routine invocations / 126000 decoded instructions per replay; DX 1369 / 114996. Both new/resumed phases match these counts. Diagnostic video/audio/SRAM match baseline. Trace bytes not tracked.
+
+Local-only experiment: feed the existing generator the private GB_AOT_PROFILE observations from the two phases; temporary output in a different directory (same edition basename), no change to production or private input files. Both real editions then report zero interpreter opcodes and zero fallback entries in these replays, with identical guest totals, all video/audio hashes and full SRAM. No general proof of all gameplay coverage; guarded RAM cases keep safe fallback. The optional aot/<game>.trace mechanism is already supported by preparar_roms.py.
+
+Nine alternating 3000-frame headless Clang -O2 x86-64 CPU-time runs, hashing disabled, separate hash and full SRAM checks: Land 2 normal .280697 s / profile .275131 s (1.98% reduction); DX .384236 s / .436826 s (13.69% increase, noisy samples with significant overlap). Normal -> profiled ELF bytes 1731352 -> 1735448 and 3304216 -> 3308312. No consistent speed benefit, no change to default generated dispatch. No 32-bit real-input counts, cache or cycle measurements: host rejects ELF32, qemu-i386 and Valgrind unavailable. Re-evaluate with compatible private x86 host or QEMU plugin before adopting. Do not infer performance solely from zero fallback. Land 1 full block counters and real instruction-class profiles remain pending.
+
+Previous diagnostic CI 46205728647 passed. The new PC histogram revision requires CI verification.
