@@ -184,7 +184,11 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y gcc-multilib libc6-dbg:i386 valgrind clang lld time
+      - name: Deadline sequence full-state test (ELF32)
+        run: CC=clang SML_ELF32=1 python3 stability/experiments/deadline-aot.py --self-test
       - name: Reproduce original GCC comparison with per-function costs
         run: CC=gcc python3 stability/benchmark-ir32-legacy.py --synthetic
       - name: Compare normal, LTO and small AOT instruction counts
-        run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics
+        run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics --deadline-experiment
+      - name: Deadline experiment with active TIMA
+        run: python3 stability/benchmark-ir32.py --synthetic --timer-workload --compiler clang --function-report --guest-count --deadline-experiment
