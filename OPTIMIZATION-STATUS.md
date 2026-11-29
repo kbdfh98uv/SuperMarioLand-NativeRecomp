@@ -217,6 +217,23 @@ DMG: zero reads and writes to all four registers, all 3000 frames. DX: new/resum
 - Visible data writes are in modes 0 and 2, none in mode 3; six index writes in mode 3 per phase. At presentation, 183 rendered scanlines across 18 frames have a palette different from their render-time palette. This is conservative since not every entry is necessarily used. Actual parallel-index test: 5769 mismatched pixels across 82 lines and 13 frames per phase; max 1426 pixels in frame index 513. Six unrendered scanlines per phase excluded from pixel comparison; frame indices zero-based. Single final palette would be incorrect in 26/3000 DX frames. This rejects unconditional single-palette 8-bit CGB presentation for the tested workload, not all indexed designs. Consider palette-version/line snapshots, or switch to RGB on frames with actual palette changes, carefully preserve previously rendered lines and mid-frame changes. Do not claim faster until measured on real workloads. No inference about Land 1 DX (not measured) or other game paths. Prioritize OAM selection and/or background spans if hybrid complexity is not justified.
 
 
+### Tick cold-path candidates (not a deadline scheduler)
+
+PRs #12/#13/#14 most recent completed CI runs 46210696000, 46213269872, 46213820951 all green. Their production acceptance remains blocked by real-input ELF32 instruction/cache measurements. This branch starts from unchanged main, not a stack of unaccepted candidates.
+
+New independent tick experiment: do not duplicate the full event-free test or defer observable state. Variant cold outlines RTC, OAM DMA and speed-switch countdown (noinline). Variant edge also outlines the existing TIMA edge loop, executing it only when a timer edge occurs. DIV, frame counters, PPU synchronization, interrupt checks and delayed EI keep their existing order and semantics. No production source changes. Each passed 200000 full-state comparisons on x86-64 using the old reference tick body and existing full-state comparator augmented with zero cycles, odd cycles outside DMA, pending sync, cycle wrap and long advances. New ELF32 test and two synthetic workloads: original ALU/fixed RAM loop and the same loop with TAC enabled at a 16-T-cycle period. No guest IRQ enabled in that latter synthetic loop. Run python3 stability/benchmark-ir32.py --tick-experiment --guest-count --build-metrics --function-report with private inputs for actual measurements. Use --synthetic --timer-workload for the active-TIMA screening case. Real acceptance and general deadline scheduler remain open. Do not sum synthetic improvements across branches.
+
+
+Real private Land 2 validation: same source blob 4b1fc4e9 as main, Clang17 -O2 pinned logical CPU 3, nine rotated 3000-frame measurements per edition/configuration; all 1500 new + 1500 resumed video/audio hashes and full SRAM identical. CPU seconds min/median/max:
+| Edition/mode | Seconds | ELF bytes |
+|---|---|---:|
+| DMG normal | .252731/.254736/.301464 |1731352|
+| DMG cold | .248353/.258720/.291363 |1731432|
+| DMG edge | .248411/.251761/.261368 |1731472|
+| DX normal | .316633/.320582/.331488 |3304216|
+| DX cold | .307485/.313626/.344214 |3304296|
+| DX edge | .306736/.314804/.331960 |3304336|
+Small mixed x86-64 effect: cold +1.56%/-2.17% CPU time, edge -1.17%/-1.80% (DMG/DX). Overlapping ranges; no consistent host performance decision. Candidate generator published blob 445d54ea9432a65128082f84b045b86d91ff90a7 matches tested local file. No private input or binary uploaded. Real 32-bit acceptance, Land1 block-code tests, and general deadline scheduler remain pending.
 ### Selective AOT inlining experiment
 
 Separate experimental branch; no production runtime/default changes. --inline-experiment compares normal, LTO, AOT-only always-inline ALU (13 flat helpers extracted verbatim from gbrt.c), fixed-WRAM/HRAM read/write fast paths, and both. Header is injected only during AOT compilation; all other translation units use the unchanged runtime. HRAM accessible during DMA, fixed WRAM only when DMA inactive, all other addresses fall back to original functions. Existing independent guest count and video/audio/SRAM checks apply. This is a synthetic screening experiment, not evidence of real i486 performance. Real input locally: python3 stability/benchmark-ir32.py --inline-experiment --guest-count --build-metrics --function-report. Real-input acceptance unchanged. PR12 CI green; PR13 previous combined CI Linux jobs green, Windows pending when inspected.

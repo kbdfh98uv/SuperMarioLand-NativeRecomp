@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess as sp
 import tempfile
@@ -16,7 +17,7 @@ REL=Path('recomp/supermarioland-recomp-main/gbrecomp/runtime')
 def run(args,root,**kw):
     return sp.run([str(x) for x in args],cwd=root,check=True,**kw)
 
-def synthetic(root,game):
+def synthetic(root,game,timer=False):
     # Build a disposable synthetic cartridge with ALU, HRAM, WRAM, and
     # branch traffic. Never overwrite local generated private inputs.
     size=524288 if game=='sml2' else 1048576
@@ -24,6 +25,7 @@ def synthetic(root,game):
     rom[0x100:0x103]=bytes([0xc3,0x50,0x01])
     rom[0x143],rom[0x147],rom[0x148],rom[0x149]=(0,3,4,2) if game=='sml2' else (0xc0,0x1b,5,2)
     init=bytes([0x31,0xfe,0xff,0x21,0x00,0xc0,0x06,0x55,0x3e,0x23])
+    if timer:init=init[:-2]+bytes([0x3e,0x05,0xe0,0x07])+init[-2:]
     loop=bytes([0x80,0x3c,0xfe,0x42,0x77,0x7e,0xe0,0x80,0xf0,0x80,0x04])
     code=init+loop+bytes([0x18,(-len(loop)-2)&255])
     rom[0x150:0x150+len(code)]=code
@@ -59,8 +61,11 @@ def main():
     p.add_argument('--pc-hist',action='store_true',help='Print interpreted PC histogram in separate counted build; requires --guest-count')
     p.add_argument('--guest-count',action='store_true',help='Separate instrumented guest-opcode count pass, never included in Ir')
     p.add_argument('--build-metrics',action='store_true',help='Report serial build-stage elapsed time and peak child RSS using GNU time')
+    p.add_argument('--tick-experiment',action='store_true',help='Compare outlined RTC/DMA/speed and timer-edge paths')
+    p.add_argument('--timer-workload',action='store_true',help='Enable TIMA at 16 T-cycle period in synthetic cartridge')
     p.add_argument('--inline-experiment',action='store_true',help='Compare AOT-only ALU and fixed RAM inline candidates against normal/LTO')
     a=p.parse_args()
+    if a.timer_workload and not a.synthetic:p.error('--timer-workload requires --synthetic')
     if a.pc_hist and not a.guest_count:p.error('--pc-hist requires --guest-count')
     if a.build_metrics and not Path('/usr/bin/time').is_file():p.error('Install GNU time for --build-metrics')
     if not shutil.which('valgrind'):p.error('Install valgrind and the 32-bit C runtime/debug symbols first.')
@@ -79,7 +84,7 @@ def main():
                 shutil.copytree(ROOT/name,root/name,ignore=shutil.ignore_patterns('generated*','local','__pycache__','*.trace','mono.c','dx.c','sml2.c','sml2dx.c'))
         R=root/REL
         for game in ('sml2','sml2dx') if a.game=='both' else (a.game,):
-            if a.synthetic:synthetic(root,game)
+            if a.synthetic:synthetic(root,game,a.timer_workload)
             g=R.parent.parent/('generated_'+game)
             flags=[a.compiler,'-m32','-march=i486','-mno-sse','-mno-sse2',
                 '-fno-pic','-fno-pie','-ffreestanding','-fno-stack-protector','-fno-builtin','-ffunction-sections','-fdata-sections','-std=gnu11','-O2','-g','-DSML2','-DSML_TEST_HOOKS','-DSML_CALLGRIND',
@@ -87,6 +92,12 @@ def main():
             if a.synthetic:flags+=['-DSML_SYNTHETIC_REPLAY','-DSML_REPLAY_FRAMES=60']
             if game=='sml2':flags+=['-DSML_MONO','-DGB_INDEXED_DMG']
             modes={'normal':(R/'src/gbrt.c',[]),'lto':(R/'src/gbrt.c',['-flto']),'small':(R/'src/gbrt.c',['-DSML_AOT_SMALL'])}
+            if a.tick_experiment:
+                modes.pop('small')
+                generate=runpy.run_path(str(ROOT/'stability/experiments/tick-cold-path.py'))['candidate']
+                for variant in ('cold','edge'):
+                    rt=t/('tick-'+variant+'.c');rt.write_text(generate((R/'src/gbrt.c').read_text(),variant))
+                    modes['tick-'+variant]=(rt,[])
             if a.inline_experiment:
                 modes.pop('small')
                 for name in ('inline-alu','inline-memory','inline-both'):modes[name]=(R/'src/gbrt.c',[])

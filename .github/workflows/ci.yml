@@ -197,6 +197,17 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y gcc-multilib libc6-dbg:i386 valgrind clang lld time
+      - name: Tick cold-path full-state tests (ELF32)
+        run: |
+          for mode in cold edge; do
+            CC=clang python3 stability/experiments/tick-cold-path.py --mode "$mode" --self-test --elf32
+          done
+      - name: Reproduce original GCC comparison with per-function costs
+        run: CC=gcc python3 stability/benchmark-ir32-legacy.py --synthetic
+      - name: Compare normal, LTO and small AOT instruction counts
+        run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics --tick-experiment
+      - name: Tick experiment with active TIMA
+        run: python3 stability/benchmark-ir32.py --synthetic --timer-workload --compiler clang --function-report --guest-count --tick-experiment
       - name: Differential inline ALU and RAM fast paths (ELF32)
         run: |
           R=recomp/supermarioland-recomp-main/gbrecomp/runtime
