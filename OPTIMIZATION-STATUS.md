@@ -186,3 +186,22 @@ Local-only experiment: feed the existing generator the private GB_AOT_PROFILE ob
 Nine alternating 3000-frame headless Clang -O2 x86-64 CPU-time runs, hashing disabled, separate hash and full SRAM checks: Land 2 normal .280697 s / profile .275131 s (1.98% reduction); DX .384236 s / .436826 s (13.69% increase, noisy samples with significant overlap). Normal -> profiled ELF bytes 1731352 -> 1735448 and 3304216 -> 3308312. No consistent speed benefit, no change to default generated dispatch. No 32-bit real-input counts, cache or cycle measurements: host rejects ELF32, qemu-i386 and Valgrind unavailable. Re-evaluate with compatible private x86 host or QEMU plugin before adopting. Do not infer performance solely from zero fallback. Land 1 full block counters and real instruction-class profiles remain pending.
 
 Previous diagnostic CI 46205728647 passed. The new PC histogram revision requires CI verification.
+
+
+### Real-input scanline TSC measurements (no -pg)
+
+PR #11 merged at 8a6c9b5; histogram CI 46206210167 passed. The local PPU, runtime and replay blobs matched main (a2bca877, 4b1fc4e9, 12836c86). Clang 17 -O2, Xeon Platinum 8573C x86-64, pinned to logical CPU 3. Nine rotated repetitions per edition/profile, 1500 new + 1500 resume frames per repetition. Separate uninstrumented, full scanline and background/sprite split builds, all 3000-frame video/audio hashes and full SRAM identical. Timed loops omit hashing. LFENCE/RDTSC/LFENCE brackets, median of 10001 empty intervals per process subtracted per measured interval, TSC frequency calibrated against CLOCK_MONOTONIC_RAW (~2.30 GHz). ~45 ticks/interval, ~2.82 us/frame for the full scanline measurement; split has two intervals per line. Actual 431988 rendered lines per 3000 frames in both editions (143.996/frame). TSC elapsed ticks are not actual core cycles. Interrupts/preemption and changes in generated code can perturb timings.
+
+| Component (us/frame) | DMG median [min,max] | DX median [min,max] |
+|---|---:|---:|
+| Uninstrumented engine CPU | 88.65 [86.64,95.99] | 109.78 [102.82,144.76] |
+| Full-scanline instrumented engine CPU | 97.57 [93.13,109.29] | 118.47 [110.92,162.34] |
+| Corrected complete scanline render | 18.76 [17.35,21.23] | 33.83 [31.47,43.82] |
+| Background/window (split diagnostic) | 11.41 [10.58,12.09] | 25.87 [25.32,35.50] |
+| Sprite selection and render (split diagnostic) | 7.81 [7.37,8.61] | 8.17 [7.51,33.51] |
+
+Full scanline medians corrected TSC ticks/frame 43137 / 77814. Background/window timing is inclusive, not exclusive draw_cgb_span. Rendering does not include all PPU event/register/HDMA work. DX split background vs sprites ~76/24% of the sum of the two component medians; rare large outliers in DX split runs. The instrumented full render is ~19.2%/28.6% of its own median engine CPU time; using uninstrumented denominator yields rough ~21.2%/30.8%, not an exact share.
+
+gprof discrepancy investigated by repeating the same -pg executable, 20 real replay phases (30000 frames) per edition, hash-free, moncontrol around the loop, and summing the process clock readings: DMG 5.750356 s (191.68 us/frame) vs histogram 1.63 s; DX 7.715108 s (257.17 us/frame) vs histogram 2.32 s. Earlier DX histogram 2.11 s/30000 = 70.33 us/frame was sampled coverage, not total engine CPU. The gmon histogram covers only executable address range (original DX 0x400000..0x40bb68, 100 Hz); readelf confirms mcount imported from glibc, outside this range. Thus instrumented overhead and other external execution are not fully represented. Cannot isolate their individual costs from this data. Earlier uninstrumented DX .384236s/3000 =128.08 us/frame falls inside the new uninstrumented run range, not directly comparable to gprof totals. No claim that gprof percentages are a lower bound; bias may act in either direction.
+
+Conclusion: investigate CGB background/window span costs ahead of sprite-only tuning for these paths, but do not infer i486 cycle/instruction proportions from Xeon timings. Need real 32-bit benchmark privately. No production engine changes or private data committed.
