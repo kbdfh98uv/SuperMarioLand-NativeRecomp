@@ -31,6 +31,8 @@ jobs:
           /tmp/sml-ppu-spans
       - name: Experimental indexed CGB differential test
         run: CC=clang python3 stability/benchmark-cgb-hybrid.py --self-test
+      - name: Combined indexed CGB and OAM differential tests
+        run: CC=clang python3 stability/benchmark-cgb-combined.py --self-test
       - name: CRT word primitives and APU mute equivalence
         run: |
           gcc -std=c11 -O2 -fno-builtin -Iwin95 stability/test-crt-memory.c -o /tmp/sml-crt
@@ -141,6 +143,13 @@ jobs:
           $env:LLD_LINK = (Get-Command lld-link.exe).Source
           python stability/test-win32-build.py
           if ($LASTEXITCODE) { throw 'Synthetic Win32 build failed' }
+      - name: Build and launch combined experimental indexed frontend (synthetic)
+        shell: powershell
+        run: |
+          $env:CLANG = (Get-Command clang.exe).Source
+          $env:LLD_LINK = (Get-Command lld-link.exe).Source
+          python stability/benchmark-cgb-combined.py --win32
+          if ($LASTEXITCODE) { throw 'Combined experimental frontend failed' }
       - name: Build and launch experimental Win32 LTO Land 2 frontends
         shell: powershell
         run: |
