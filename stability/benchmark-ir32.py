@@ -61,6 +61,8 @@ def main():
     p.add_argument('--pc-hist',action='store_true',help='Print interpreted PC histogram in separate counted build; requires --guest-count')
     p.add_argument('--guest-count',action='store_true',help='Separate instrumented guest-opcode count pass, never included in Ir')
     p.add_argument('--build-metrics',action='store_true',help='Report serial build-stage elapsed time and peak child RSS using GNU time')
+    p.add_argument('--deadline-experiment',action='store_true',help='Compare conservative AOT deadline scheduling')
+    p.add_argument('--timer-workload',action='store_true',help='Enable TIMA in synthetic cartridge')
     p.add_argument('--tick-experiment',action='store_true',help='Compare outlined RTC/DMA/speed and timer-edge paths')
     p.add_argument('--timer-workload',action='store_true',help='Enable TIMA at 16 T-cycle period in synthetic cartridge')
     p.add_argument('--inline-experiment',action='store_true',help='Compare AOT-only ALU and fixed RAM inline candidates against normal/LTO')
@@ -92,6 +94,11 @@ def main():
             if a.synthetic:flags+=['-DSML_SYNTHETIC_REPLAY','-DSML_REPLAY_FRAMES=60']
             if game=='sml2':flags+=['-DSML_MONO','-DGB_INDEXED_DMG']
             modes={'normal':(R/'src/gbrt.c',[]),'lto':(R/'src/gbrt.c',['-flto']),'small':(R/'src/gbrt.c',['-DSML_AOT_SMALL'])}
+            if a.deadline_experiment:
+                modes.pop('small')
+                rewrite=runpy.run_path(str(ROOT/'stability/experiments/deadline-aot.py'))['rewrite']
+                deadline_src=t/(game+'-deadline.c');deadline_src.write_text(rewrite((root/'aot'/f'{game}.c').read_text()))
+                modes['deadline']=(R/'src/gbrt.c',[])
             if a.tick_experiment:
                 modes.pop('small')
                 generate=runpy.run_path(str(ROOT/'stability/experiments/tick-cold-path.py'))['candidate']
@@ -107,6 +114,7 @@ def main():
             crt=t/'crt-memory.o'
             run([*flags,'-I'+str(root/'win95'),'-c',root/'stability/ir32-crt.c','-o',crt],root)
             for name,(rt,extra) in modes.items():
+                aot_source=deadline_src if name=='deadline' else root/'aot'/f'{game}.c'
                 aot_extra=[]
                 if name.startswith('inline-'):
                     aot_extra=['-include',inline_header]
@@ -123,6 +131,7 @@ def main():
                      'build/vendor/minigb_apu.c',g/'rom_rom.c',R/'src/hwtrace.c',R/'src/interpreter.c',R/'src/ppu.c']
                 link_options=[*linkflags,'-no-pie','-Wl,--gc-sections,--wrap=memcpy,--wrap=memset,--wrap=memcmp']
                 build_stage('runtime compile',[*flags,*extra,'-Dgb_interpret=gb_aot_execute','-c',rt,'-o',obj])
+                build_stage('AOT compile',[*flags,*extra,'-c',aot_source,'-o',ao])
                 build_stage('AOT compile',[*flags,*extra,*aot_extra,'-c',root/'aot'/f'{game}.c','-o',ao])
                 build_stage('remaining sources + link',[*flags,*extra,*link_options,obj,ao,crt,*link_sources,'-o',exe])
                 hdr=exe.read_bytes()[:20]
@@ -147,6 +156,7 @@ def main():
                 if a.guest_count:
                     counted=t/(prefix.name+'-counted');counted_aot=t/(prefix.name+'-counted.o')
                     # Never count host Ir with guest counter increments compiled in.
+                    run([*flags,*extra,'-DGB_AOT_COUNT','-c',aot_source,'-o',counted_aot],root)
                     run([*flags,*extra,*aot_extra,'-DGB_AOT_COUNT','-c',root/'aot'/f'{game}.c','-o',counted_aot],root)
                     run([*flags,*extra,'-DGB_AOT_COUNT',*(['-DGB_INTERP_PC_HIST'] if a.pc_hist else []),*link_options,obj,counted_aot,crt,*link_sources,'-o',counted],root)
                     count_save=t/(prefix.name+'-counted.sav')
