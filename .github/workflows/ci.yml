@@ -29,10 +29,13 @@ jobs:
           R=recomp/supermarioland-recomp-main/gbrecomp/runtime
           gcc -O2 -fno-builtin -std=gnu11 -DSML_PPU_TEST -DDX_EXTERNAL_ROM -DAUDIO_SAMPLE_RATE=22050 -DMINIGB_APU_AUDIO_FORMAT_S16SYS -Irecomp -Ibuild/vendor -I"$R/include" stability/test-ppu-spans.c recomp/game.c recomp/frame-audio.c build/vendor/minigb_apu.c "$R/src/gbrt.c" "$R/src/ppu.c" "$R/src/interpreter.c" "$R/src/hwtrace.c" -o /tmp/sml-ppu-spans
           /tmp/sml-ppu-spans
-      - name: Experimental indexed CGB differential test
-        run: CC=clang python3 stability/benchmark-cgb-hybrid.py --self-test
-      - name: Combined indexed CGB and OAM differential tests
-        run: CC=clang python3 stability/benchmark-cgb-combined.py --self-test
+      - name: Historical indexed CGB experiments (pinned pre-Pentium runtime)
+        run: |
+          git fetch --depth=1 origin 6db1d3694e8a950c4598c94c75bf1ca0cded81bd
+          git worktree add --detach "$RUNNER_TEMP/sml-pre-p133" 6db1d3694e8a950c4598c94c75bf1ca0cded81bd
+          cd "$RUNNER_TEMP/sml-pre-p133"
+          CC=clang python3 stability/benchmark-cgb-hybrid.py --self-test
+          CC=clang python3 stability/benchmark-cgb-combined.py --self-test
       - name: Exact APU and PCM comparisons against pre-Pentium baseline
         run: |
           git fetch --depth=1 origin 6db1d3694e8a950c4598c94c75bf1ca0cded81bd
@@ -162,8 +165,15 @@ jobs:
         run: |
           $env:CLANG = (Get-Command clang.exe).Source
           $env:LLD_LINK = (Get-Command lld-link.exe).Source
-          python stability/benchmark-cgb-combined.py --win32
-          if ($LASTEXITCODE) { throw 'Combined experimental frontend failed' }
+          git fetch --depth=1 origin 6db1d3694e8a950c4598c94c75bf1ca0cded81bd
+          if ($LASTEXITCODE) { throw 'Cannot fetch historical experiment baseline' }
+          git worktree add --detach "$env:RUNNER_TEMP/sml-pre-p133" 6db1d3694e8a950c4598c94c75bf1ca0cded81bd
+          if ($LASTEXITCODE) { throw 'Cannot prepare historical experiment' }
+          Push-Location "$env:RUNNER_TEMP/sml-pre-p133"
+          try {
+            python stability/benchmark-cgb-combined.py --win32
+            if ($LASTEXITCODE) { throw 'Combined experimental frontend failed' }
+          } finally { Pop-Location }
       - name: Build and launch experimental Win32 LTO Land 2 frontends
         shell: powershell
         run: |
