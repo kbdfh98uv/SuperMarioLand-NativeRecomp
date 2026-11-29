@@ -96,6 +96,9 @@ static void profile(GBContext* ctx){
  if(seen[bank][pc]!=k){seen[bank][pc]=k;fprintf(stderr,"AOT %02x %04x %02x %02x %02x %d\n",bank,pc,a,b,c,ctx->halt_bug);}
 }
 #endif
+#ifdef GB_AOT_COUNT
+unsigned long long gb_interpreter_opcodes;
+#endif
 void gb_interpret(GBContext* ctx, uint16_t addr) {
     /* Set PC to the address we want to execute */
     ctx->pc = addr;
@@ -231,6 +234,9 @@ void gb_interpret(GBContext* ctx, uint16_t addr) {
             opcode = READ8(ctx);
         }
         
+#ifdef GB_AOT_COUNT
+        ++gb_interpreter_opcodes;
+#endif
         /* Track cycles for this instruction - will be adjusted for branches/CB prefix */
         uint8_t cycles = OPCODE_CYCLES[opcode];
         uint8_t extra_cycles = 0;  /* For conditional branches when taken */

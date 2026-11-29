@@ -55,7 +55,10 @@ def main():
     p.add_argument('--compiler',default=os.environ.get('CC','clang'),help='Clang by default, GCC optional for sensitivity comparison')
     p.add_argument('--cache-kib',type=int,choices=[4,8,16],default=8,help='Separate simulated I1 and D1 size (not a unified 486 cache)')
     p.add_argument('--trace-dir',type=Path,help='Optional local raw instruction/jump profiles and disassembly; never upload private profiles')
+    p.add_argument('--guest-count',action='store_true',help='Separate instrumented guest-opcode count pass, never included in Ir')
+    p.add_argument('--build-metrics',action='store_true',help='Report serial build-stage elapsed time and peak child RSS using GNU time')
     a=p.parse_args()
+    if a.build_metrics and not Path('/usr/bin/time').is_file():p.error('Install GNU time for --build-metrics')
     if not shutil.which('valgrind'):p.error('Install valgrind and the 32-bit C runtime/debug symbols first.')
     if a.runtime_variant:a.runtime_variant=a.runtime_variant.resolve()
     if a.trace_dir:
@@ -87,10 +90,17 @@ def main():
             for name,(rt,extra) in modes.items():
                 prefix=t/(game+'-'+name);obj=prefix.with_suffix('.o');ao=Path(str(prefix)+'-aot.o')
                 exe=prefix;save=prefix.with_suffix('.sav')
-                run([*flags,*extra,'-Dgb_interpret=gb_aot_execute','-c',rt,'-o',obj],root)
-                run([*flags,*extra,'-c',root/'aot'/f'{game}.c','-o',ao],root)
-                run([*flags,*extra,*linkflags,'-no-pie','-Wl,--gc-sections,--wrap=memcpy,--wrap=memset,--wrap=memcmp',obj,ao,crt,'stability/replay-land2.c','recomp/game.c','recomp/frame-audio.c',
-                     'build/vendor/minigb_apu.c',g/'rom_rom.c',R/'src/hwtrace.c',R/'src/interpreter.c',R/'src/ppu.c','-o',exe],root)
+                def build_stage(label,args):
+                    if not a.build_metrics:run(args,root);return
+                    report=t/'build-time.txt'
+                    run(['/usr/bin/time','-f','elapsed_s=%e peak_child_rss_KiB=%M','-o',report,*args],root)
+                    print(game,name,label,report.read_text().strip(),flush=True)
+                link_sources=['stability/replay-land2.c','recomp/game.c','recomp/frame-audio.c',
+                     'build/vendor/minigb_apu.c',g/'rom_rom.c',R/'src/hwtrace.c',R/'src/interpreter.c',R/'src/ppu.c']
+                link_options=[*linkflags,'-no-pie','-Wl,--gc-sections,--wrap=memcpy,--wrap=memset,--wrap=memcmp']
+                build_stage('runtime compile',[*flags,*extra,'-Dgb_interpret=gb_aot_execute','-c',rt,'-o',obj])
+                build_stage('AOT compile',[*flags,*extra,'-c',root/'aot'/f'{game}.c','-o',ao])
+                build_stage('remaining sources + link',[*flags,*extra,*link_options,obj,ao,crt,*link_sources,'-o',exe])
                 hdr=exe.read_bytes()[:20]
                 assert hdr[:5]==b'\x7fELF\x01' and int.from_bytes(hdr[18:20],'little')==3,'Not ELF32 i386'
                 assert int.from_bytes(hdr[16:18],'little')==2,'Not fixed-address ET_EXEC'
@@ -109,6 +119,22 @@ def main():
                     actual.append((result.stdout,save.read_bytes()))
                 if expected is None:expected=actual
                 if actual!=expected:raise SystemExit(f'{game}/{name}: video/audio/SRAM mismatch')
+                guest_total=0
+                if a.guest_count:
+                    counted=t/(prefix.name+'-counted');counted_aot=t/(prefix.name+'-counted.o')
+                    # Never count host Ir with guest counter increments compiled in.
+                    run([*flags,*extra,'-DGB_AOT_COUNT','-c',root/'aot'/f'{game}.c','-o',counted_aot],root)
+                    run([*flags,*extra,'-DGB_AOT_COUNT',*link_options,obj,counted_aot,crt,*link_sources,'-o',counted],root)
+                    count_save=t/(prefix.name+'-counted.sav')
+                    for j,phase in enumerate(('new','resume')):
+                        result=run([counted,phase,count_save],root,capture_output=True,timeout=60)
+                        if (result.stdout,count_save.read_bytes())!=expected[j]:raise SystemExit('Counted diagnostic replay mismatch')
+                        match=re.search(rb'AOT hits=(\d+) misses=(\d+) interpreter_opcodes=(\d+)',result.stderr)
+                        if not match:raise SystemExit('Missing guest counts')
+                        hits,misses,interpreted=map(int,match.groups())
+                        guest_total+=hits+interpreted
+                        print(game,name,phase,'AOT hits',hits,'fallback entries',misses,'interpreter opcodes',interpreted,flush=True)
+                    if not guest_total:raise SystemExit('No guest opcodes counted')
                 count={}
                 for j,phase in enumerate(('new','resume')):
                     log=Path(str(prefix)+'-'+phase+'.callgrind')
@@ -126,6 +152,7 @@ def main():
                         print(game,name,phase,'exclusive function costs:',flush=True)
                         run(['callgrind_annotate','--inclusive=no','--threshold=100','--auto=no','--show=Ir',dump],root)
                 counts[name]=count
+                if a.guest_count:print(game,name,'host Ir per counted guest opcode',count['Ir']/guest_total,'guest opcode total',guest_total,flush=True)
                 print(game,name,'events',count,'text bytes',text_size,'file bytes',exe.stat().st_size,flush=True)
             for name,value in counts.items():
                 delta=100*(value['Ir']/counts['normal']['Ir']-1)

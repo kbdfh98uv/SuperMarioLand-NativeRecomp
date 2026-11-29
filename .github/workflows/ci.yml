@@ -183,8 +183,8 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib libc6-dbg:i386 valgrind clang lld
+          sudo apt-get install -y gcc-multilib libc6-dbg:i386 valgrind clang lld time
       - name: Reproduce original GCC comparison with per-function costs
         run: CC=gcc python3 stability/benchmark-ir32-legacy.py --synthetic
       - name: Compare normal, LTO and small AOT instruction counts
-        run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report
+        run: python3 stability/benchmark-ir32.py --synthetic --compiler clang --function-report --guest-count --build-metrics

@@ -12,6 +12,9 @@
 #endif
 
 extern uint8_t game_test_peek(uint16_t);
+#ifdef GB_AOT_COUNT
+extern unsigned long long gb_aot_hits,gb_aot_misses,gb_interpreter_opcodes;
+#endif
 static uint8_t save[GAME_SAVE_SIZE], check[GAME_SAVE_SIZE];
 
 static uint8_t input(unsigned frame) {
@@ -43,6 +46,9 @@ int main(int argc, char **argv) {
     }
     uint32_t video = 2166136261u, sound = 2166136261u;
     int16_t audio[AUDIO_FRAMES_MAX*2];
+#ifdef GB_AOT_COUNT
+    unsigned long long start_hits=gb_aot_hits,start_misses=gb_aot_misses,start_interp=gb_interpreter_opcodes;
+#endif
     clock_t start = timing ? clock() : 0;
 #ifdef SML_CALLGRIND
     if (timing) { CALLGRIND_START_INSTRUMENTATION; CALLGRIND_ZERO_STATS; }
@@ -76,6 +82,9 @@ int main(int argc, char **argv) {
     if (timing) { CALLGRIND_DUMP_STATS; CALLGRIND_STOP_INSTRUMENTATION; }
 #endif
     if (timing) printf("cpu_seconds=%.6f\n", (double)(clock()-start)/CLOCKS_PER_SEC);
+#ifdef GB_AOT_COUNT
+    fprintf(stderr,"AOT hits=%llu misses=%llu interpreter_opcodes=%llu\n",gb_aot_hits-start_hits,gb_aot_misses-start_misses,gb_interpreter_opcodes-start_interp);
+#endif
     game_export_save(save);
     FILE *f = fopen(argv[2], "wb");
     assert(f && fwrite(save, 1, sizeof save, f) == sizeof save);
